@@ -87,14 +87,18 @@ def back(default="overview"):
     return redirect(request.form.get("next") or request.referrer or url_for(default))
 
 
+def last_log_id(con):
+    return con.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
+
+
 def run_agent(con, key, **kw):
     try:
         msg = AGENTS[key].run(con, **kw)
         con.commit()
-        flash(f"{AGENTS[key].name}: {msg}")
+        return f"{AGENTS[key].name}: {msg}"
     except db.PermissionDenied as e:
         con.commit()
-        flash(f"Blocked: {e}")
+        return f"Blocked: {e}"
 
 
 def bed_board(con):
@@ -400,10 +404,16 @@ def exception_resolve(eid, decision):
 def audit():
     con = db.connect()
     actor = request.args.get("actor")
-    q = "SELECT * FROM audit_log" + (" WHERE actor=?" if actor else "") + " ORDER BY id DESC LIMIT 200"
-    rows = con.execute(q, (actor,) if actor else ()).fetchall()
+    since = request.args.get("since", type=int)
+    where, args = [], []
+    if actor:
+        where.append("actor=?"); args.append(actor)
+    if since is not None:
+        where.append("id>?"); args.append(since)
+    q = "SELECT * FROM audit_log" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 500"
+    rows = con.execute(q, args).fetchall()
     con.close()
-    return render_template("log.html", rows=rows, actor=actor)
+    return render_template("log.html", rows=rows, actor=actor, since=since)
 
 
 @app.route("/agents")
@@ -417,13 +427,16 @@ def agents_page():
 
 @app.post("/agents/<key>/run")
 def agent_run(key):
+    if key != "all" and key not in AGENTS:
+        return back()
     con = db.connect()
-    if key == "all":
-        for k in AGENTS:
-            run_agent(con, k)
-    elif key in AGENTS:
-        run_agent(con, key)
+    start = last_log_id(con)
+    keys = list(AGENTS) if key == "all" else [key]
+    lines = [run_agent(con, k) for k in keys]
+    done = last_log_id(con) - start
     con.close()
+    flash({"lines": lines, "count": done,
+           "href": url_for("audit", since=start, **({} if key == "all" else {"actor": key}))})
     return back()
 
 

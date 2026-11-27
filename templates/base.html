@@ -45,7 +45,14 @@
       <div class="row-actions">{% block top_actions %}{{ ui.run('all', 'Run all agents', 'btn primary') }}{% endblock %}</div>
     </div>
     <div class="page">
-      {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+      {% for m in get_flashed_messages() %}
+        {% if m is mapping %}
+        <div class="flash run">
+          <div>{% for l in m.lines %}<div>{{ l }}</div>{% endfor %}</div>
+          <a class="btn small go" href="{{ m.href }}">See what it did · {{ m.count }} {{ 'action' if m.count == 1 else 'actions' }} {{ ui.icon('arrow') }}</a>
+        </div>
+        {% else %}<div class="flash">{{ m }}</div>{% endif %}
+      {% endfor %}
       {% block content %}{% endblock %}
     </div>
   </main>

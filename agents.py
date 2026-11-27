@@ -104,6 +104,8 @@ class SchedulingAgent:
                    f"Reminder: your visit with {a['prov']} is at {when:%H:%M} on {when:%a %d %b}, {a['room']}. "
                    f"Please arrive 15 minutes early with your hospital card.", "queued", iso(now()), iso(now())))
             write(con, self.key, "UPDATE appointments SET reminded=1 WHERE id=?", (a["id"],))
+            log(con, self.key, "reminded", "messages", a["patient_id"],
+                f"Reminder SMS to {a['pname']} for {a['prov']} at {when:%a %H:%M}")
         if rows:
             log(con, self.key, "reminders", "messages", None, f"{len(rows)} reminders queued")
         return f"{len(rows)} reminders queued for visits in the next 24 hours"
@@ -345,6 +347,8 @@ class CommsAgent:
                                  "VALUES (?,?,?,?,?,?,?)",
                   (m["patient_id"], "out", kind, reply, "queued", iso(now()), iso(now())))
             write(con, self.key, "UPDATE messages SET status='answered' WHERE id=?", (m["id"],))
+            log(con, self.key, "AI replied" if kind == "AI reply" else "replied", "messages", m["id"],
+                f'{m["pname"]} asked "{m["body"][:60]}" → {reply[:80]}')
             answered += 1
 
         # 2. discharge packs and follow-up surveys
@@ -365,6 +369,8 @@ class CommsAgent:
                   (a["patient_id"], "out", "survey",
                    "How was your stay? Reply with a number from 1 to 5. Your answer helps us improve.",
                    "scheduled", iso(survey_at), iso(now())))
+            log(con, self.key, "discharge pack", "messages", a["patient_id"],
+                f"Discharge pack sent to {a['pname']}, survey set for {survey_at:%a %d %b}")
             packs += 1
 
         # 3. release anything due
