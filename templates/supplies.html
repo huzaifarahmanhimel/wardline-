@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Supplies{% endblock %}
+{% block top_actions %}{{ ui.run('inventory', 'Check stock') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Supplies and stock</h1>
+    <p class="sub">The supplies agent reorders anything under its reorder point. Controlled drugs and orders over {{ 50000|money }} wait for sign-off.</p>
+  </div>
+</div>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head"><h2>Stock on hand</h2><span class="mono muted">Lowest first</span></div>
+    <table>
+      <tr><th>Item</th><th>Category</th><th class="num">On hand</th><th>Against reorder point</th><th class="num">Issue to ward</th></tr>
+      {% for i in items %}
+      {% set low = i.on_hand < i.reorder_level %}
+      {% set cap = [i.reorder_level * 2, i.on_hand]|max %}
+      <tr>
+        <td><div>{{ i.item }}</div><div class="muted" style="font-size:12px">{{ i.unit }} · {{ i.supplier }}{% if i.controlled %} · controlled{% endif %}</div></td>
+        <td class="secondary">{{ i.category }}</td>
+        <td class="num mono" {% if low %}style="color:var(--neg)"{% endif %}>{{ '{:,}'.format(i.on_hand) }}</td>
+        <td>
+          <div class="meter {{ 'low' if low }}"><b style="width:{{ (i.on_hand / cap * 100)|round(1) }}%"></b><i style="left:{{ (i.reorder_level / cap * 100)|round(1) }}%"></i></div>
+          <div class="muted mono" style="margin-top:4px">reorder at {{ '{:,}'.format(i.reorder_level) }}</div>
+        </td>
+        <td class="num">
+          <form class="row-actions" style="justify-content:flex-end" method="post" action="{{ url_for('use_stock', item_id=i.id) }}">
+            <input name="qty" type="number" min="1" value="10" style="width:72px;height:28px" aria-label="Quantity">
+            <button class="btn small">Issue</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Purchase orders</h2></div>
+    {% if pos %}
+    <ul class="queue">
+      {% for po in pos %}
+      <li>
+        <div class="q-top"><span class="mono">PO-{{ '%04d'|format(po.id) }}</span><span class="mono">{{ po.created_at|ago }}</span></div>
+        <div class="q-sum">{{ po.qty }} × {{ po.item }}</div>
+        <div class="q-detail" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span class="status"><span class="dot {{ {'ordered':'accent','received':'ok','rejected':'bad','pending approval':'warn'}[po.status] }}"></span>{{ po.status|capitalize }} · <span class="num">{{ po.total|money }}</span></span>
+          {% if po.status == 'ordered' %}<form class="inline" method="post" action="{{ url_for('receive_po', po_id=po.id) }}"><button class="btn small">Mark received</button></form>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<div class="empty">No orders yet. Run the supplies agent.</div>{% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Billing{% endblock %}
+{% block top_actions %}{{ ui.run('billing', 'Bill discharges and visits') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Billing and insurance claims</h1>
+    <p class="sub">Charges are compiled from bed days and visits, coverage is checked against the patient's policy on file, and the claim is submitted. Expired cover is held for a person.</p>
+  </div>
+</div>
+
+<div class="stats" style="grid-template-columns:repeat(4,1fr)">
+  <div class="card stat"><div class="label">Ready to bill</div><div class="figure num">{{ pending }}</div><div class="note">discharges and completed visits</div></div>
+  <div class="card stat"><div class="label">Billed so far</div><div class="figure num">{{ totals.t|money }}</div><div class="note">{{ claims|length }} bills</div></div>
+  <div class="card stat"><div class="label">Claimed from insurers</div><div class="figure num">{{ totals.payer|money }}</div><div class="note">payer share</div></div>
+  <div class="card stat"><div class="label">Due from patients</div><div class="figure num">{{ totals.pat|money }}</div><div class="note">co-pay and self-pay</div></div>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Bills</h2></div>
+  {% if claims %}
+  <table>
+    <tr><th>Bill</th><th>Patient</th><th>Payer</th><th>Status</th><th class="num">Total</th><th class="num">Insurer</th><th class="num">Patient</th></tr>
+    {% for c in claims %}
+    <tr>
+      <td class="mono">CL-{{ '%04d'|format(c.id) }}</td>
+      <td>{{ ui.who(c.pname, c.mrn) }}</td>
+      <td class="secondary">{{ c.payer }}</td>
+      <td><span class="status"><span class="dot {{ 'accent' if c.status == 'submitted' else '' }}"></span>{{ c.status|capitalize }}</span></td>
+      <td class="num mono">{{ c.total|money }}</td>
+      <td class="num mono">{{ c.payer_share|money }}</td>
+      <td class="num mono">{{ c.patient_share|money }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<div class="empty">No bills yet. Run the billing agent.</div>{% endif %}
+</section>
+{% endblock %}

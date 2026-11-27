@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Needs a person{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Needs a person</h1>
+    <p class="sub">Everything an agent would not decide on its own: clinical questions, approvals, gaps it could not fill. Each decision is logged with who made it.</p>
+  </div>
+  <div class="tabs">
+    <a href="{{ url_for('exceptions') }}" class="{{ 'on' if status == 'open' }}">Open</a>
+    <a href="{{ url_for('exceptions', status='done') }}" class="{{ 'on' if status != 'open' }}">Resolved</a>
+  </div>
+</div>
+
+<section class="card">
+  {% if rows %}
+  <ul class="queue">
+    {% for e in rows %}
+    <li>
+      <div class="q-top"><span>{{ ui.agent_name(e.agent) }} · {{ e.kind|replace('_', ' ') }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
+      <div class="q-sum">{{ e.summary }}</div>
+      {% if e.detail %}<div class="q-detail">{{ e.detail }}</div>{% endif %}
+      {% if e.status == 'open' %}
+      {% set a = e.action|fromjson %}
+      <div class="row-actions">
+        <form class="inline" method="post" action="{{ url_for('exception_resolve', eid=e.id, decision='approve') }}">
+          <button class="btn small go">{{ ui.icon('check') }}{{ {'po':'Approve order','bed_wait':'Keep waiting','self_pay':'Bill patient directly'}.get(a.type, 'Mark handled') }}</button></form>
+        <form class="inline" method="post" action="{{ url_for('exception_resolve', eid=e.id, decision='reject') }}">
+          <button class="btn small quiet">{{ ui.icon('x') }}{{ {'po':'Reject order','bed_wait':'Cancel request'}.get(a.type, 'Dismiss') }}</button></form>
+      </div>
+      {% else %}
+      <div class="q-detail muted">{{ e.status|capitalize }} by {{ ui.agent_name(e.resolved_by) }}, {{ e.resolved_at|dt }}</div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<div class="empty">{{ 'Nothing waiting' if status == 'open' else 'Nothing resolved yet' }}</div>{% endif %}
+</section>
+{% endblock %}

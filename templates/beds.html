@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Beds{% endblock %}
+{% block top_actions %}{{ ui.run('beds', 'Place waiting patients') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Beds and admissions</h1>
+    <p class="sub">Discharge stays a clinician's decision. Once it is confirmed here, the bed goes to cleaning and billing and the discharge pack follow automatically.</p>
+  </div>
+</div>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head"><h2>Bed board</h2><span class="mono muted">{{ board|sum(attribute='occupied') }} occupied</span></div>
+    <div class="board">
+      {% for w in board %}
+      <div class="ward">
+        <div class="ward-head">
+          <h2><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</h2>
+          <span class="meta">{{ w.free }} free · 1:{{ w.ward.nurse_ratio }} nursing</span>
+        </div>
+        <div class="beds">{% for b in w.beds %}{{ ui.bed_tile(b, True) }}{% endfor %}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Waiting for a bed</h2><span class="mono muted">{{ requests|length }}</span></div>
+      {% if requests %}
+      <ul class="queue">
+        {% for r in requests %}
+        <li>
+          <div class="q-top"><span>{{ r.source }} to {{ r.wname }}</span><span class="mono">{{ r.created_at|ago }}</span></div>
+          <div class="q-sum">{{ ui.who(r.pname, r.mrn) }}</div>
+          <div class="q-detail"><span class="status"><span class="dot {{ 'bad' if r.priority == 'urgent' }}"></span>{{ r.priority|capitalize }}</span></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">No one waiting</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Request a bed</h2></div>
+      <form class="card-body" method="post" action="{{ url_for('bed_request') }}">
+        <div class="field"><label for="bp">Patient</label>
+          <select id="bp" name="patient_id">{% for p in patients %}<option value="{{ p.id }}">{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
+        <div class="fields">
+          <div class="field"><label for="bw">Ward</label>
+            <select id="bw" name="ward_id">{% for w in wards %}<option value="{{ w.id }}">{{ w.code }} · {{ w.name }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="bpr">Priority</label>
+            <select id="bpr" name="priority"><option value="routine">Routine</option><option value="urgent">Urgent</option></select></div>
+        </div>
+        <div class="field"><label for="bs">From</label>
+          <select id="bs" name="source"><option>Emergency</option><option>Outpatient</option><option>Ward transfer</option><option>Theatre</option></select></div>
+        <button class="btn" style="width:100%">Add to waiting list</button>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Hospital operations today</h1>
+    <p class="sub">Visits, beds, supplies and messages run by the admin agents. Anything outside the rules waits for a person.</p>
+  </div>
+  <a class="btn" href="{{ url_for('schedule') }}">{{ ui.icon('calendar') }}New appointment</a>
+</div>
+
+{# 1. Stat cards #}
+<div class="stats">
+  <div class="card stat lead">
+    <div class="label">Outpatient visits today</div>
+    <span class="ic">{{ ui.icon('calendar') }}</span>
+    <div class="figure num">{{ stats.visits_today }}</div>
+    <div class="note"><span class="{{ 'pos' if stats.visits_delta >= 0 else 'neg' }}">{{ '%+d'|format(stats.visits_delta) }}</span> vs yesterday</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Beds occupied</div>
+    <span class="ic">{{ ui.icon('bed') }}</span>
+    <div class="figure num">{{ stats.occupied }}<small> of {{ stats.total_beds }}</small></div>
+    <div class="note">{{ stats.occupancy }}% occupancy, {{ stats.free }} free</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Due out today</div>
+    <span class="ic">{{ ui.icon('logout') }}</span>
+    <div class="figure num">{{ stats.discharges_today }}</div>
+    <div class="note">{{ stats.waiting }} {{ 'patient' if stats.waiting == 1 else 'patients' }} waiting for a bed</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Supplies below reorder point</div>
+    <span class="ic">{{ ui.icon('package') }}</span>
+    <div class="figure num">{{ stats.low_stock }}</div>
+    <div class="note">{{ stats.pending_po }} {{ 'order' if stats.pending_po == 1 else 'orders' }} waiting for sign-off</div>
+  </div>
+</div>
+
+<div class="dash">
+  <div class="stack">
+    {# 2. Appointment board #}
+    <section class="card">
+      <div class="card-head flat">
+        <h2>Today's appointment board</h2>
+        <a class="mono muted" href="{{ url_for('schedule') }}">Full schedule</a>
+      </div>
+      <div class="kanban">
+        {% for title, key, items in board_cols %}
+        <div class="col">
+          <div class="col-head">{{ ui.icon({'booked':'calendar','checked':'circlecheck','seen':'stetho'}[key]) }}{{ title }}<span class="n">{{ items|length }}</span></div>
+          {% for a in items[:4] %}
+          <div class="tick">
+            <span class="av">{{ a.pname|initials }}</span>
+            <div class="body">
+              <div class="nm">{{ a.pname }}</div>
+              <div class="meta">{{ a.start|dt('%H:%M') }} · {{ a.clinic }}</div>
+            </div>
+            {% if key == 'booked' %}
+            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
+            {% elif key == 'checked' %}
+            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small">Seen</button></form>
+            {% else %}<span class="mono muted">{{ a.room }}</span>{% endif %}
+          </div>
+          {% else %}<div class="empty" style="padding:20px 8px">None yet</div>{% endfor %}
+          {% if items|length > 4 %}<a class="more" href="{{ url_for('schedule') }}">View all {{ items|length }}</a>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="pair">
+      {# 3. Weekly visits chart #}
+      <section class="card">
+        <div class="card-head flat"><h2>Outpatient visits, last 7 days</h2><span class="mono muted">{{ week|sum(attribute='n') }} total</span></div>
+        <div class="chart">
+          <div class="bars">
+            {% for g in range(0, scale + 1, scale // 4 if scale >= 20 else 5) %}
+              <div class="grid" style="bottom:{{ g / scale * 100 }}%"></div>
+              <div class="yl" style="bottom:{{ g / scale * 100 }}%">{{ g }}</div>
+            {% endfor %}
+            <span></span>
+            {% for w in week %}
+            <div class="bar {{ 'now' if loop.last }}"><span class="v" style="bottom:calc({{ w.h }}% + 6px)">{{ w.n }}</span><b style="height:{{ w.h }}%"></b></div>
+            {% endfor %}
+          </div>
+          <div class="xl"><span></span>{% for w in week %}<span class="{{ 'now' if loop.last }}">{{ 'Today' if loop.last else w.day.strftime('%a') }}</span>{% endfor %}</div>
+        </div>
+      </section>
+
+      {# 4. Clinic availability #}
+      <section class="card">
+        <div class="card-head flat"><h2>Clinic availability</h2><span class="mono muted">Next open slot</span></div>
+        <ul class="clinics">
+          {% for c in clinics %}
+          <li>
+            <span class="av">{{ c.p.name|initials }}</span>
+            <div class="body">
+              <div class="nm">{{ c.p.name }}</div>
+              <div class="meta">{{ c.p.clinic }} · {{ c.p.room }}</div>
+            </div>
+            <div class="right">
+              {% if c.waiting %}<div class="status"><span class="dot warn"></span>{{ c.waiting }} waiting</div>
+              {% elif c.left %}<div class="status"><span class="dot ok"></span>{{ c.left }} open today</div>
+              {% else %}<div class="status"><span class="dot"></span>Full today</div>{% endif %}
+              <div class="mono muted">{{ c.next|dt('%a %H:%M') if c.next else 'No slots' }}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+    </div>
+
+    {# 5. Bed board #}
+    <section class="card">
+      <div class="card-head">
+        <h2>Bed board</h2>
+        <div class="legend">
+          <span><i class="l-occ"></i>Occupied</span>
+          <span><i class="l-due"></i>Due out today</span>
+          <span><i class="l-free"></i>Free</span>
+          <span><i class="l-clean"></i>Cleaning</span>
+        </div>
+      </div>
+      <div class="board four">
+        {% for w in board %}
+        <div class="ward">
+          <div class="ward-head">
+            <h2><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</h2>
+            <span class="meta">{{ w.occupied }}/{{ w.beds|length }}</span>
+          </div>
+          <div class="beds">{% for b in w.beds %}{{ ui.bed_tile(b) }}{% endfor %}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  {# 6. Right rail #}
+  <aside class="rail">
+    <section class="card">
+      <div class="card-head flat">
+        <h2>Needs a person</h2>
+        <a href="{{ url_for('exceptions') }}" class="mono muted">{{ open_exceptions }} open</a>
+      </div>
+      {% if exceptions %}
+      <ul class="queue">
+        {% for e in exceptions %}
+        <li>
+          <div class="q-top"><span>{{ ui.agent_name(e.agent) }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
+          <div class="q-sum">{{ e.summary }}</div>
+        </li>
+        {% endfor %}
+      </ul>
+      <div style="padding:0 20px 16px"><a class="btn small" style="width:100%" href="{{ url_for('exceptions') }}">Review all {{ ui.icon('arrow') }}</a></div>
+      {% else %}<div class="empty">Nothing waiting. Run the agents to check.</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head flat"><h2>Agent activity</h2><a href="{{ url_for('audit') }}" class="mono muted">Full log</a></div>
+      <ul class="timeline">
+        {% for r in activity %}
+        <li>{{ r.detail or r.action }}<span class="t">{{ ui.agent_name(r.actor) }} · {{ r.ts|dt('%H:%M') }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,314 @@
+"""Local SQLite database: schema, seed data and permission-guarded writes.
+
+Everything lives in one file (wardline.db). No external APIs are used.
+"""
+import json
+import random
+import re
+import sqlite3
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import os
+
+# On Vercel the code folder is read-only, so the demo database lives in /tmp.
+# It resets whenever Vercel recycles the server. Use a hosted database for real data.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+DB_PATH = Path(os.environ.get("WARDLINE_DB") or ("/tmp/wardline.db" if ON_VERCEL else Path(__file__).with_name("wardline.db")))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS patients (
+    id INTEGER PRIMARY KEY, mrn TEXT UNIQUE, name TEXT, dob TEXT, phone TEXT,
+    payer TEXT, policy_no TEXT, coverage_status TEXT, coverage_pct INTEGER
+);
+CREATE TABLE IF NOT EXISTS providers (
+    id INTEGER PRIMARY KEY, name TEXT, clinic TEXT, room TEXT
+);
+CREATE TABLE IF NOT EXISTS slots (
+    id INTEGER PRIMARY KEY, provider_id INTEGER, start TEXT, status TEXT DEFAULT 'free'
+);
+CREATE TABLE IF NOT EXISTS appointments (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, provider_id INTEGER, slot_id INTEGER,
+    start TEXT, status TEXT, note TEXT, reminded INTEGER DEFAULT 0, created_by TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wards (
+    id INTEGER PRIMARY KEY, code TEXT, name TEXT, nurse_ratio INTEGER, day_rate INTEGER
+);
+CREATE TABLE IF NOT EXISTS beds (
+    id INTEGER PRIMARY KEY, ward_id INTEGER, label TEXT, status TEXT, patient_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS admissions (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, bed_id INTEGER, admitted_at TEXT,
+    expected_discharge TEXT, discharged_at TEXT, status TEXT, billed INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bed_requests (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, ward_id INTEGER, source TEXT,
+    priority TEXT, status TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS staff (
+    id INTEGER PRIMARY KEY, name TEXT, role TEXT, ward_id INTEGER, max_shifts INTEGER
+);
+CREATE TABLE IF NOT EXISTS leave (
+    id INTEGER PRIMARY KEY, staff_id INTEGER, day TEXT
+);
+CREATE TABLE IF NOT EXISTS shifts (
+    id INTEGER PRIMARY KEY, staff_id INTEGER, ward_id INTEGER, day TEXT, kind TEXT
+);
+CREATE TABLE IF NOT EXISTS inventory (
+    id INTEGER PRIMARY KEY, item TEXT, category TEXT, unit TEXT, on_hand INTEGER,
+    reorder_level INTEGER, reorder_qty INTEGER, unit_cost INTEGER, controlled INTEGER DEFAULT 0, supplier TEXT
+);
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id INTEGER PRIMARY KEY, item_id INTEGER, qty INTEGER, total INTEGER, status TEXT,
+    created_by TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS charges (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, source TEXT, source_id INTEGER,
+    code TEXT, description TEXT, qty INTEGER, amount INTEGER, claim_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS claims (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, payer TEXT, total INTEGER,
+    payer_share INTEGER, patient_share INTEGER, status TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, direction TEXT, kind TEXT, body TEXT,
+    status TEXT, send_at TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS exceptions (
+    id INTEGER PRIMARY KEY, agent TEXT, kind TEXT, summary TEXT, detail TEXT,
+    action TEXT, status TEXT DEFAULT 'open', created_at TEXT, resolved_by TEXT, resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, detail TEXT
+);
+"""
+
+# Which tables each agent may write to. Anything else is refused and logged.
+# No agent can touch clinical records; there are none in this database by design.
+PERMISSIONS = {
+    "scheduling": {"slots", "appointments", "messages", "exceptions", "audit_log"},
+    "beds": {"beds", "bed_requests", "admissions", "exceptions", "audit_log"},
+    "staffing": {"shifts", "exceptions", "audit_log"},
+    "inventory": {"purchase_orders", "exceptions", "audit_log"},
+    "billing": {"charges", "claims", "admissions", "appointments", "exceptions", "audit_log"},
+    "comms": {"messages", "exceptions", "audit_log"},
+    "staff": None,  # humans: unrestricted on admin tables
+}
+
+_WRITE_RE = re.compile(r"^\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(\w+)", re.I)
+
+
+class PermissionDenied(Exception):
+    pass
+
+
+def now():
+    return datetime.now().replace(microsecond=0)
+
+
+def iso(dt):
+    return dt.isoformat(sep=" ", timespec="minutes") if isinstance(dt, datetime) else dt.isoformat()
+
+
+def connect():
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    return con
+
+
+def write(con, actor, sql, params=()):
+    """Run an INSERT/UPDATE/DELETE as `actor`, enforcing the permission map."""
+    m = _WRITE_RE.match(sql)
+    if not m:
+        raise ValueError("write() only accepts INSERT, UPDATE or DELETE")
+    table = m.group(1).lower()
+    allowed = PERMISSIONS.get(actor, set())
+    if allowed is not None and table not in allowed:
+        con.execute(
+            "INSERT INTO audit_log (ts, actor, action, entity, detail) VALUES (?,?,?,?,?)",
+            (iso(now()), actor, "blocked", table, f"Write to {table} refused by permission map"),
+        )
+        raise PermissionDenied(f"{actor} may not write to {table}")
+    return con.execute(sql, params)
+
+
+def log(con, actor, action, entity, entity_id=None, detail=""):
+    write(con, actor, "INSERT INTO audit_log (ts, actor, action, entity, entity_id, detail) VALUES (?,?,?,?,?,?)",
+          (iso(now()), actor, action, entity, entity_id, detail))
+
+
+def raise_exception(con, agent, kind, summary, detail="", action=None):
+    """Queue something for a human. Skips duplicates that are still open."""
+    dup = con.execute("SELECT id FROM exceptions WHERE status='open' AND kind=? AND summary=?",
+                      (kind, summary)).fetchone()
+    if dup:
+        return dup["id"]
+    cur = write(con, agent,
+                "INSERT INTO exceptions (agent, kind, summary, detail, action, created_at) VALUES (?,?,?,?,?,?)",
+                (agent, kind, summary, detail, json.dumps(action or {}), iso(now())))
+    log(con, agent, "escalated", "exceptions", cur.lastrowid, summary)
+    return cur.lastrowid
+
+
+# ---------------------------------------------------------------- seed data
+
+FIRST = ["Nusrat", "Tanvir", "Farzana", "Rakib", "Sadia", "Imran", "Mehjabin", "Arif", "Shirin", "Kamal",
+         "Lamia", "Fahim", "Rumana", "Sabbir", "Tasnim", "Jahid", "Afroza", "Nayeem", "Rehana", "Shakil",
+         "Mitu", "Habib", "Sumaiya", "Ovi", "Parvin", "Rasel", "Anika", "Mahmud", "Ishrat", "Zahid"]
+LAST = ["Rahman", "Hossain", "Akter", "Islam", "Chowdhury", "Ahmed", "Karim", "Sultana", "Haque", "Sarker",
+        "Begum", "Uddin", "Mia", "Khan", "Das", "Roy", "Siddique", "Alam"]
+PAYERS = ["Green Delta Health", "MetLife Bangladesh", "Pragati Life", "Self-pay"]
+
+
+def seed(con, rng=None):
+    rng = rng or random.Random(7)
+    today = date.today()
+    con.executescript(SCHEMA)
+
+    # patients
+    used = set()
+    for i in range(60):
+        while True:
+            name = f"{rng.choice(FIRST)} {rng.choice(LAST)}"
+            if name not in used:
+                used.add(name)
+                break
+        payer = rng.choices(PAYERS, weights=[4, 3, 2, 2])[0]
+        status = "none" if payer == "Self-pay" else rng.choices(["active", "expired"], weights=[9, 1])[0]
+        pct = 0 if payer == "Self-pay" else rng.choice([70, 80, 90])
+        dob = date(rng.randint(1950, 2018), rng.randint(1, 12), rng.randint(1, 28))
+        con.execute("INSERT INTO patients (mrn, name, dob, phone, payer, policy_no, coverage_status, coverage_pct) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (f"{204100 + i * 7}", name, dob.isoformat(), f"01{rng.randint(3, 9)}{rng.randint(10000000, 99999999)}",
+                     payer, "" if payer == "Self-pay" else f"P-{rng.randint(100000, 999999)}", status, pct))
+
+    # outpatient providers and slots for 14 days, 09:00 to 17:00 every 20 min
+    providers = [("Dr. Shahana Parvin", "Internal medicine", "OPD 2"),
+                 ("Dr. Monirul Haque", "Orthopaedics", "OPD 5"),
+                 ("Dr. Rubaiya Karim", "Paediatrics", "OPD 3"),
+                 ("Dr. Ashraf Uddin", "Cardiology", "OPD 7"),
+                 ("Dr. Tahmina Sultana", "Obstetrics", "OPD 4"),
+                 ("Dr. Faisal Ahmed", "General surgery", "OPD 6")]
+    for p in providers:
+        con.execute("INSERT INTO providers (name, clinic, room) VALUES (?,?,?)", p)
+    for pid in range(1, len(providers) + 1):
+        for d in range(-6, 14):
+            day = today + timedelta(days=d)
+            t = datetime.combine(day, datetime.min.time()).replace(hour=9)
+            while t.hour < 17:
+                con.execute("INSERT INTO slots (provider_id, start) VALUES (?,?)", (pid, iso(t)))
+                t += timedelta(minutes=20)
+
+    # book past week (already seen and billed), today and tomorrow so the screens look lived in
+    rows = con.execute("SELECT id, provider_id, start FROM slots WHERE date(start) <= date(?)",
+                       ((today + timedelta(days=1)).isoformat(),)).fetchall()
+    notes = ["Follow-up visit", "New patient", "Review test results", "Post-op check", "Annual review", ""]
+    for s in rows:
+        day = s["start"][:10]
+        past = day < today.isoformat()
+        busy = 0.35 + 0.08 * (date.fromisoformat(day).weekday() in (5, 6, 0))  # Sat to Mon busier
+        if rng.random() < (busy + rng.uniform(-0.05, 0.1) if past else 0.45):
+            pat = rng.randint(1, 60)
+            status = "billed" if past else "booked"
+            if day == today.isoformat() and s["start"][11:13] in ("09", "10"):
+                status = rng.choice(["completed", "checked in", "booked"])
+            con.execute("UPDATE slots SET status='booked' WHERE id=?", (s["id"],))
+            con.execute("INSERT INTO appointments (patient_id, provider_id, slot_id, start, status, note, reminded, created_by, created_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        (pat, s["provider_id"], s["id"], s["start"], status, rng.choice(notes), int(past), "staff", iso(now())))
+
+    # wards and beds
+    wards = [("A", "General medicine", 6, 3500, 12), ("B", "Surgery", 5, 4500, 10),
+             ("C", "Paediatrics", 4, 3000, 8), ("D", "High dependency", 2, 9000, 6)]
+    for code, name, ratio, rate, n in wards:
+        cur = con.execute("INSERT INTO wards (code, name, nurse_ratio, day_rate) VALUES (?,?,?,?)", (code, name, ratio, rate))
+        for b in range(1, n + 1):
+            con.execute("INSERT INTO beds (ward_id, label, status) VALUES (?,?,?)", (cur.lastrowid, f"{code}{b:02d}", "available"))
+
+    # admit patients 1..26 into beds
+    beds = con.execute("SELECT id FROM beds").fetchall()
+    rng.shuffle(beds)
+    pat = 1
+    for b in beds[:26]:
+        adm = now() - timedelta(days=rng.randint(0, 6), hours=rng.randint(0, 12))
+        exp = today + timedelta(days=rng.choice([0, 0, 1, 1, 2, 3, 4]))
+        con.execute("UPDATE beds SET status='occupied', patient_id=? WHERE id=?", (pat, b["id"]))
+        con.execute("INSERT INTO admissions (patient_id, bed_id, admitted_at, expected_discharge, status) VALUES (?,?,?,?,?)",
+                    (pat, b["id"], iso(adm), exp.isoformat(), "admitted"))
+        pat += 1
+    for b in beds[26:28]:
+        con.execute("UPDATE beds SET status='cleaning' WHERE id=?", (b["id"],))
+    con.execute("UPDATE beds SET status='blocked' WHERE id=?", (beds[28]["id"],))
+
+    # two discharged admissions waiting for billing
+    for p in (27, 28):
+        adm = now() - timedelta(days=4)
+        con.execute("INSERT INTO admissions (patient_id, bed_id, admitted_at, expected_discharge, discharged_at, status) "
+                    "VALUES (?,?,?,?,?,?)", (p, beds[26]["id"], iso(adm), today.isoformat(), iso(now() - timedelta(hours=5)), "discharged"))
+
+    # pending bed requests
+    for p, ward, src, pri in [(29, 1, "Emergency", "urgent"), (30, 2, "Emergency", "routine"),
+                              (31, 4, "Ward B transfer", "urgent"), (32, 3, "Outpatient", "routine")]:
+        con.execute("INSERT INTO bed_requests (patient_id, ward_id, source, priority, status, created_at) VALUES (?,?,?,?,?,?)",
+                    (p, ward, src, pri, "waiting", iso(now() - timedelta(minutes=rng.randint(10, 90)))))
+
+    # nursing staff
+    counts = {1: 6, 2: 6, 3: 5, 4: 7}
+    used_staff = set()
+    for ward_id, n in counts.items():
+        for _ in range(n):
+            while True:
+                name = f"{rng.choice(FIRST)} {rng.choice(LAST)}"
+                if name not in used and name not in used_staff:
+                    used_staff.add(name)
+                    break
+            role = rng.choices(["Staff nurse", "Senior nurse"], weights=[3, 1])[0]
+            cur = con.execute("INSERT INTO staff (name, role, ward_id, max_shifts) VALUES (?,?,?,?)", (name, role, ward_id, 5))
+            if rng.random() < 0.35:
+                for d in rng.sample(range(7), rng.randint(1, 3)):
+                    con.execute("INSERT INTO leave (staff_id, day) VALUES (?,?)", (cur.lastrowid, (today + timedelta(days=d)).isoformat()))
+
+    # inventory
+    items = [("Nitrile gloves, M", "PPE", "box of 100", 34, 40, 120, 650, 0, "MedSupply BD"),
+             ("Surgical masks", "PPE", "box of 50", 210, 80, 200, 300, 0, "MedSupply BD"),
+             ("N95 respirators", "PPE", "box of 20", 18, 25, 60, 2400, 0, "SafeAir Ltd"),
+             ("Isolation gowns", "PPE", "pack of 10", 41, 30, 80, 900, 0, "MedSupply BD"),
+             ("Paracetamol 500 mg", "Medication", "strip of 10", 920, 400, 1000, 12, 0, "Square Pharma"),
+             ("Ceftriaxone 1 g inj", "Medication", "vial", 140, 150, 300, 180, 0, "Beximco Pharma"),
+             ("Morphine 10 mg inj", "Medication", "ampoule", 22, 30, 60, 95, 1, "Essential Drugs Co"),
+             ("Normal saline 500 ml", "Medication", "bag", 380, 200, 500, 85, 0, "Opsonin Pharma"),
+             ("IV cannula 20G", "Consumables", "piece", 160, 120, 400, 45, 0, "MedSupply BD"),
+             ("Syringe 5 ml", "Consumables", "box of 100", 12, 15, 40, 700, 0, "MedSupply BD"),
+             ("Gauze swabs", "Consumables", "pack of 100", 64, 40, 100, 250, 0, "MedSupply BD"),
+             ("Bed linen set", "Linen", "set", 96, 60, 80, 1100, 0, "Dhaka Textiles")]
+    for it in items:
+        con.execute("INSERT INTO inventory (item, category, unit, on_hand, reorder_level, reorder_qty, unit_cost, controlled, supplier) "
+                    "VALUES (?,?,?,?,?,?,?,?,?)", it)
+
+    # inbound patient messages waiting for the comms agent
+    for p, body in [(40, "Can I move my appointment on Sunday to the afternoon?"),
+                    (41, "I have had a fever since last night after the surgery, is that normal?"),
+                    (42, "What documents do I need to bring for admission?"),
+                    (43, "amar appointment ta kal bikale korte chai, possible?")]:
+        con.execute("INSERT INTO messages (patient_id, direction, kind, body, status, created_at) VALUES (?,?,?,?,?,?)",
+                    (p, "in", "patient message", body, "new", iso(now() - timedelta(minutes=rng.randint(5, 50)))))
+
+    con.execute("INSERT INTO audit_log (ts, actor, action, entity, detail) VALUES (?,?,?,?,?)",
+                (iso(now()), "system", "seeded", "database", "Demo data created"))
+    con.commit()
+
+
+def init(reset=False):
+    if reset and DB_PATH.exists():
+        DB_PATH.unlink()
+    fresh = not DB_PATH.exists()
+    con = connect()
+    if fresh:
+        seed(con)
+    con.close()
+
+
+if __name__ == "__main__":
+    init(reset=True)
+    print(f"Database created at {DB_PATH}")

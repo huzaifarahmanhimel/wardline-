@@ -1,0 +1,54 @@
+{% import "_ui.html" as ui with context %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Wardline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% set here = request.endpoint %}
+<div class="shell">
+  <aside class="side">
+    <a class="logo" href="{{ url_for('overview') }}"><span class="logo-mark"></span>Wardline</a>
+    <nav class="nav">
+      <a href="{{ url_for('overview') }}" class="{{ 'on' if here == 'overview' }}">{{ ui.icon('grid') }}<span class="lbl">Overview</span></a>
+      <a href="{{ url_for('exceptions') }}" class="{{ 'on' if here == 'exceptions' }}">{{ ui.icon('alert') }}<span class="lbl">Needs a person</span>
+        {% if open_exceptions %}<span class="count hot">{{ open_exceptions }}</span>{% endif %}</a>
+    </nav>
+    <div class="nav-label">Operations</div>
+    <nav class="nav">
+      <a href="{{ url_for('schedule') }}" class="{{ 'on' if here == 'schedule' }}">{{ ui.icon('calendar') }}<span class="lbl">Appointments</span></a>
+      <a href="{{ url_for('beds') }}" class="{{ 'on' if here == 'beds' }}">{{ ui.icon('bed') }}<span class="lbl">Beds</span></a>
+      <a href="{{ url_for('staffing') }}" class="{{ 'on' if here == 'staffing' }}">{{ ui.icon('users') }}<span class="lbl">Staffing</span></a>
+      <a href="{{ url_for('supplies') }}" class="{{ 'on' if here == 'supplies' }}">{{ ui.icon('package') }}<span class="lbl">Supplies</span></a>
+      <a href="{{ url_for('billing') }}" class="{{ 'on' if here == 'billing' }}">{{ ui.icon('receipt') }}<span class="lbl">Billing</span></a>
+      <a href="{{ url_for('messages') }}" class="{{ 'on' if here == 'messages' }}">{{ ui.icon('message') }}<span class="lbl">Patient messages</span></a>
+    </nav>
+    <div class="nav-label">Oversight</div>
+    <nav class="nav">
+      <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
+      <a href="{{ url_for('audit') }}" class="{{ 'on' if here == 'audit' }}">{{ ui.icon('file') }}<span class="lbl">Audit log</span></a>
+    </nav>
+    <div class="side-foot">
+      Admin work only. Agents never read or change diagnoses, orders or medication records.
+      {% if on_vercel %}<br><br>Demo data. It resets when the server restarts.{% endif %}
+      <form method="post" action="{{ url_for('reset') }}" onsubmit="return confirm('Reset all demo data?')">
+        <button class="btn quiet small">Reset demo data</button></form>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="top">
+      <span class="crumb">{{ today.strftime('%A %d %B %Y') }}</span>
+      <div class="row-actions">{% block top_actions %}{{ ui.run('all', 'Run all agents', 'btn primary') }}{% endblock %}</div>
+    </div>
+    <div class="page">
+      {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+</body>
+</html>

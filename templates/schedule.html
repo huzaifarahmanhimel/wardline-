@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Appointments<script>
+{
+  const btn = document.getElementById('suggest'), why = document.getElementById('why');
+  btn.addEventListener('click', async () => {
+    const reason = document.getElementById('note').value.trim();
+    if (!reason) { why.textContent = 'Type a reason first'; return; }
+    btn.disabled = true; why.textContent = 'Thinking…';
+    try {
+      const r = await fetch('{{ url_for("suggest_clinic") }}', {method: 'POST', body: new URLSearchParams({reason})});
+      const d = await r.json();
+      if (d.error) { why.textContent = d.error; return; }
+      document.getElementById('prov').value = d.provider_id;
+      why.textContent = (d.source === 'ai' ? 'AI suggests ' : 'Rules suggest ') + d.clinic + '. ' + (d.why || '') + ' Check before booking.';
+    } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
+    finally { btn.disabled = false; }
+  });
+}
+</script>
+{% endblock %}
+{% block top_actions %}{{ ui.run('scheduling', 'Send reminders') }}{{ super() }}<script>
+{
+  const btn = document.getElementById('suggest'), why = document.getElementById('why');
+  btn.addEventListener('click', async () => {
+    const reason = document.getElementById('note').value.trim();
+    if (!reason) { why.textContent = 'Type a reason first'; return; }
+    btn.disabled = true; why.textContent = 'Thinking…';
+    try {
+      const r = await fetch('{{ url_for("suggest_clinic") }}', {method: 'POST', body: new URLSearchParams({reason})});
+      const d = await r.json();
+      if (d.error) { why.textContent = d.error; return; }
+      document.getElementById('prov').value = d.provider_id;
+      why.textContent = (d.source === 'ai' ? 'AI suggests ' : 'Rules suggest ') + d.clinic + '. ' + (d.why || '') + ' Check before booking.';
+    } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
+    finally { btn.disabled = false; }
+  });
+}
+</script>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Outpatient appointments</h1>
+    <p class="sub">The scheduling agent books the first open slot, confirms by SMS and reminds patients a day ahead. Booking notes that mention symptoms go to a nurse.</p>
+  </div>
+</div>
+
+<div class="strip">
+  <a class="btn quiet" href="{{ url_for('schedule', date=prev) }}" aria-label="Previous day">{{ ui.icon('left') }}</a>
+  {% for x in strip %}
+  <a class="day {{ 'on' if x.day == day }} {{ 'today' if x.day == today }}" href="{{ url_for('schedule', date=x.day.isoformat()) }}">
+    <span class="w">{{ 'Today' if x.day == today else x.day.strftime('%a') }}</span>
+    <span class="d">{{ x.day.strftime('%d') }}</span>
+    <span class="n">{{ x.n }} visits</span>
+  </a>
+  {% endfor %}
+  <a class="btn quiet" href="{{ url_for('schedule', date=nxt) }}" aria-label="Next day">{{ ui.icon('right') }}</a>
+</div>
+
+<div class="split wide">
+  <div class="stack">
+    {% for p in providers %}
+    <section class="card">
+      <div class="card-head">
+        <div><h2>{{ p.name }}</h2><div class="muted" style="font-size:13px">{{ p.clinic }} · {{ p.room }}</div></div>
+        <span class="mono muted">{{ by_prov[p.id]|length }} booked · {{ free.get(p.id, 0) }} open</span>
+      </div>
+      {% if by_prov[p.id] %}
+      <table>
+        <tr><th style="width:80px">Time</th><th>Patient</th><th>Note</th><th>Status</th><th></th></tr>
+        {% for a in by_prov[p.id] %}
+        <tr>
+          <td class="mono">{{ a.start|dt('%H:%M') }}</td>
+          <td>{{ ui.who(a.pname, a.mrn) }}</td>
+          <td class="secondary">{{ a.note or '' }}</td>
+          <td><span class="status"><span class="dot {{ 'ok' if a.status in ('completed','billed') else ('bad' if a.status == 'no-show' else ('warn' if a.status == 'checked in' else '')) }}"></span>{{ a.status|capitalize }}</span></td>
+          <td class="num">
+            {% if a.status in ('booked', 'checked in') %}
+            <div class="row-actions" style="justify-content:flex-end">
+              {% if a.status == 'booked' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
+              {% else %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small">Seen</button></form>{% endif %}
+              <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='noshow') }}"><button class="btn small quiet">No-show</button></form>
+              <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='cancel') }}"><button class="btn small quiet" aria-label="Cancel visit" title="Cancel visit">{{ ui.icon('x') }}</button></form>
+            </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<div class="empty">No visits booked</div>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+
+  <section class="card" style="position:sticky;top:16px">
+    <div class="card-head"><h2>Book a visit</h2></div>
+    <form class="card-body" method="post" action="{{ url_for('book') }}">
+      <div class="field"><label for="patient">Patient</label>
+        <select id="patient" name="patient_id" required>{% for p in patients %}<option value="{{ p.id }}">{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="note">Reason for visit</label><input id="note" name="note" placeholder="Knee pain after a fall"></div>
+      <div class="field">
+        <button type="button" class="btn small" id="suggest">{{ ui.icon('sparkle') }}Suggest clinic</button>
+        <div id="why" class="muted" style="font-size:12px;margin-top:8px"></div>
+      </div>
+      <div class="field"><label for="prov">Clinic</label>
+        <select id="prov" name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.clinic }} · {{ p.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="day">Preferred day</label><input id="day" type="date" name="day" value="{{ day.isoformat() }}" required></div>
+      <button class="btn go" style="width:100%">Find a slot and book</button>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">If the day is full the agent takes the next open slot and says so.</p>
+    </form>
+  </section>
+</div>
+<script>
+{
+  const btn = document.getElementById('suggest'), why = document.getElementById('why');
+  btn.addEventListener('click', async () => {
+    const reason = document.getElementById('note').value.trim();
+    if (!reason) { why.textContent = 'Type a reason first'; return; }
+    btn.disabled = true; why.textContent = 'Thinking…';
+    try {
+      const r = await fetch('{{ url_for("suggest_clinic") }}', {method: 'POST', body: new URLSearchParams({reason})});
+      const d = await r.json();
+      if (d.error) { why.textContent = d.error; return; }
+      document.getElementById('prov').value = d.provider_id;
+      why.textContent = (d.source === 'ai' ? 'AI suggests ' : 'Rules suggest ') + d.clinic + '. ' + (d.why || '') + ' Check before booking.';
+    } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
+    finally { btn.disabled = false; }
+  });
+}
+</script>
+{% endblock %}

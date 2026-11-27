@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Patient messages{% endblock %}
+{% block top_actions %}{{ ui.run('comms', 'Process messages') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Patient messages</h1>
+    <p class="sub">Confirmations, reminders, discharge packs and surveys go out on their own. Admin questions in English, Bangla or Banglish get an AI-drafted reply. Questions about symptoms or medicines are never answered; they go to the nurse station.</p>
+  </div>
+</div>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head"><h2>Inbox and outbox</h2><span class="mono muted">Latest 60</span></div>
+    {% if rows %}
+    <table>
+      <tr><th style="width:52px"></th><th>Patient</th><th>Message</th><th>Status</th><th class="num">Time</th></tr>
+      {% for m in rows %}
+      <tr>
+        <td class="mono muted">{{ 'In' if m.direction == 'in' else 'Out' }}</td>
+        <td>{{ ui.who(m.pname, m.mrn) }}</td>
+        <td><div class="muted" style="font-size:12px">{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} Reply drafted by AI{% else %}{{ m.kind|capitalize }}{% endif %}</div><div class="bubble">{{ m.body }}</div></td>
+        <td><span class="status"><span class="dot {{ {'sent':'ok','answered':'ok','with nurse':'warn','with front desk':'warn','new':'accent','handled by staff':'ok'}.get(m.status, '') }}"></span>{{ m.status|capitalize }}</span></td>
+        <td class="num mono muted">{{ (m.send_at or m.created_at)|dt('%d %b %H:%M') }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<div class="empty">No messages</div>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Log an incoming message</h2></div>
+    <form class="card-body" method="post" action="{{ url_for('inbound') }}">
+      <div class="field"><label for="mp">From</label>
+        <select id="mp" name="patient_id">{% for p in patients %}<option value="{{ p.id }}">{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="mb">Message</label><textarea id="mb" name="body" required placeholder="What time are visiting hours?"></textarea></div>
+      <button class="btn" style="width:100%">Add to inbox</button>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">Use this for SMS or call-centre notes until a gateway is connected.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}

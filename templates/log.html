@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Audit log</h1>
+    <p class="sub">Every write by an agent or a person, including writes the permission map refused.</p>
+  </div>
+  <div class="tabs">
+    <a href="{{ url_for('audit') }}" class="{{ 'on' if not actor }}">All</a>
+    {% for k, a in agents.items() %}<a href="{{ url_for('audit', actor=k) }}" class="{{ 'on' if actor == k }}">{{ a.name }}</a>{% endfor %}
+    <a href="{{ url_for('audit', actor='staff') }}" class="{{ 'on' if actor == 'staff' }}">Staff</a>
+  </div>
+</div>
+<section class="card">
+  <table>
+    <tr><th style="width:140px">Time</th><th style="width:150px">By</th><th style="width:120px">Action</th><th>Detail</th><th>Record</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td class="mono muted">{{ r.ts|dt('%d %b %H:%M') }}</td>
+      <td>{{ ui.agent_name(r.actor) }}</td>
+      <td>{% if r.action == 'blocked' %}<span class="status"><span class="dot bad"></span>Blocked</span>{% else %}{{ r.action|capitalize }}{% endif %}</td>
+      <td class="secondary">{{ r.detail }}</td>
+      <td class="mono muted">{{ r.entity }}{% if r.entity_id %} #{{ r.entity_id }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

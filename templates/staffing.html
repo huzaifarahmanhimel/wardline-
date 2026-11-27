@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Staffing{% endblock %}
+{% block top_actions %}{{ ui.run('staffing', 'Rebuild roster') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Nursing roster, next 7 days</h1>
+    <p class="sub">Built from current occupancy and each ward's nurse ratio. Respects leave, a 5-shift weekly cap and rest after a night shift. Gaps go to the nurse manager.</p>
+  </div>
+  <div class="legend">
+    <span><span class="shift day" style="width:36px;height:18px">Day</span></span>
+    <span><span class="shift night" style="width:36px;height:18px">Night</span></span>
+    <span><span class="shift leave" style="width:36px;height:18px">Leave</span></span>
+  </div>
+</div>
+
+{% if gaps %}
+<section class="card" style="margin-bottom:16px">
+  <div class="card-head"><h2>Uncovered shifts</h2><a class="mono muted" href="{{ url_for('exceptions') }}">{{ gaps|length }} open</a></div>
+  <ul class="queue">{% for g in gaps[:6] %}<li><div class="q-sum">{{ g.summary }}</div><div class="q-detail">{{ g.detail }}</div></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section class="card">
+  {% if not has_roster %}
+  <div class="empty">No roster for this week yet. Run the staffing agent to build one.</div>
+  {% else %}
+  <table class="roster">
+    <tr><th>Nurse</th>{% for d in days %}<th class="mono">{{ d.strftime('%a %d') }}</th>{% endfor %}<th class="num">Shifts</th></tr>
+    {% for w in wards %}
+    <tr class="ward-row"><td colspan="9"><span class="mono">{{ w.code }}</span>&nbsp; {{ w.name }}</td></tr>
+    {% for s in by_ward[w.id] %}
+    {% set ns = namespace(n=0) %}
+    <tr>
+      <td><div>{{ s.name }}</div><div class="muted" style="font-size:12px">{{ s.role }}</div></td>
+      {% for d in days %}{% set k = shifts.get((s.id, d.isoformat())) %}
+      <td class="cell">
+        {% if k %}{% set ns.n = ns.n + 1 %}<span class="shift {{ k }}">{{ k|capitalize }}</span>
+        {% elif (s.id, d.isoformat()) in leave %}<span class="shift leave">Leave</span>
+        {% else %}<span class="muted">·</span>{% endif %}
+      </td>
+      {% endfor %}
+      <td class="num mono">{{ ns.n }}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

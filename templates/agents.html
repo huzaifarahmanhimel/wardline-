@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Agents and permissions{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Agents and permissions</h1>
+    <p class="sub">Each agent can write only to the tables listed. Any other write is refused and recorded in the audit log. There are no clinical tables in this database, so no agent can reach them.</p>
+  </div>
+</div>
+{% set st, txt = ai_status %}
+<section class="card" style="margin-bottom:16px">
+  <div class="card-head flat">
+    <h2>AI engine</h2>
+    <span class="status"><span class="dot {{ {'on':'ok','off':'','error':'warn'}[st] }}"></span>{{ {'on':'Connected','off':'Off','error':'Not responding'}[st] }}</span>
+  </div>
+  <div class="card-body" style="padding-top:8px">
+    <p class="secondary" style="margin:0 0 8px">{{ txt }}.</p>
+    <p class="muted" style="margin:0;font-size:13px">Only message text, visit reasons and bill figures are sent. Never names, record numbers or phone numbers. Bed, staffing and supplies agents stay on exact rules.</p>
+  </div>
+</section>
+<div class="agent-grid">
+  {% for k, a in agents.items() %}
+  <section class="card agent-card">
+    <div class="card-head"><h2>{{ a.name }}{% if a.ai_role %} {{ ui.ai_tag() }}{% endif %}</h2>{{ ui.run(k, 'Run', 'btn small') }}</div>
+    <div class="card-body">
+      <p class="secondary" style="margin:0">{{ a.summary }}</p>
+      <dl class="kv">
+        {% if a.ai_role %}<dt>AI does</dt><dd>{{ a.ai_role }}</dd>{% else %}<dt>AI</dt><dd class="muted">Not used, exact rules only</dd>{% endif %}
+        <dt>Can write</dt><dd class="perm">{% for t in perms[k]|sort %}<span class="tag">{{ t }}</span>{% endfor %}</dd>
+        <dt>Last action</dt><dd class="mono">{{ last[k].ts|dt if k in last else 'Not run yet' }}</dd>
+        <dt>Actions logged</dt><dd class="mono">{{ last[k].n if k in last else 0 }}</dd>
+      </dl>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

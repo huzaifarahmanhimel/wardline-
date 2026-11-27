@@ -1,0 +1,67 @@
+# Wardline
+
+Hospital operations console where rule-based agents run the admin work (appointments, beds, nurse rosters, supplies, billing, patient messages). Clinical decisions stay with clinicians. No external APIs: everything runs on a local SQLite database.
+
+## Run
+
+    pip install -r requirements.txt
+    python app.py
+
+Open http://127.0.0.1:5000. The database (wardline.db) is created with demo data on first run. Reset it with `python db.py` or the button in the sidebar.
+
+## Deploy on Vercel (free)
+
+1. Go to https://vercel.com/new and sign in with GitHub
+2. Import the `wardline` repo. Vercel detects Flask by itself, so leave the settings as they are
+3. Before clicking Deploy, open **Environment Variables** and add:
+   - `GROQ_API_KEY` your free Groq key
+   - `CRON_SECRET` any long random text
+   - `FLASK_SECRET_KEY` any other long random text
+4. Click **Deploy**. You get a link like `wardline-xxxx.vercel.app`
+
+Every push to GitHub redeploys automatically. The agents also run by themselves once a day (free plan limit), and you can press "Run all agents" any time.
+
+**Important:** on Vercel the database is demo data stored in temporary space. It resets when Vercel restarts the server. For real, lasting data, move it to a hosted database such as Turso before using it with real patients.
+
+## Turn on AI (free)
+
+1. Get a free key at https://console.groq.com (no credit card)
+2. Copy `.env.example` to `.env` and paste your key after `GROQ_API_KEY=`
+3. Restart `python app.py`. The Agents page shows "Connected"
+
+AI is used in three places:
+- **Patient messages**: understands English, Bangla and Banglish, drafts admin replies, flags clinical questions for a nurse
+- **Scheduling**: "Suggest clinic" button on the booking form picks a clinic from the visit reason. A person still books
+- **Billing**: writes a plain note on held bills explaining what to do
+
+Without a key, or when the free daily limit is hit, every agent falls back to its normal rules. Only message text, visit reasons and bill figures are sent to Groq, never names, record numbers or phone numbers. Use demo data while testing.
+
+## Files
+
+- `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write
+- `agents.py` the six agents plus discharge and exception handling
+- `ai.py` the optional Groq layer and its prompts
+- `app.py` Flask routes, including the daily cron route
+- `vercel.json` Vercel settings and the daily agent run
+- `public/static/style.css` the stylesheet (served by Vercel's CDN)
+- `templates/` the interface
+
+## How the agents behave
+
+| Agent | Does on its own | Sends to a person |
+|---|---|---|
+| Scheduling | Books first open slot, confirms, reminds 24 h ahead | Booking notes that mention symptoms |
+| Bed management | Places waiting patients in free beds, urgent first | No free bed on the ward |
+| Staffing | 7-day roster from occupancy and nurse ratios, leave, 5-shift cap, rest after nights | Uncovered shifts |
+| Supplies | Reorders below reorder point | Controlled drugs, orders over ৳50,000 |
+| Billing | Compiles charges, checks cover, submits claims | Expired insurance |
+| Patient messages | Discharge packs, surveys, admin replies | Any clinical question, unmatched messages |
+
+Every write goes through `db.write()`, which checks the permission map and logs refusals. Everything is visible in the audit log.
+
+## Before real use
+
+- Add staff sign-in and roles (today every human action is logged as "staff")
+- Connect an SMS gateway (messages are queued and marked sent locally)
+- Back up wardline.db, or move to PostgreSQL for multi-user use
+- Change `app.secret_key` and run behind a proper server (gunicorn or waitress)
