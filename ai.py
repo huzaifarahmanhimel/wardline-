@@ -2,7 +2,7 @@
 
 Put your key in a .env file next to app.py:
     GROQ_API_KEY=gsk_...
-    GROQ_MODEL=llama-3.3-70b-versatile
+    GROQ_MODEL=openai/gpt-oss-120b   (optional)
 
 No key, no internet, or a rate-limit error: every function returns None and
 the agents fall back to their normal rules. Only the minimum text is sent
@@ -22,7 +22,7 @@ if ENV.exists():
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 API_URL = os.environ.get("AI_BASE_URL", "https://api.groq.com/openai/v1") + "/chat/completions"
-MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+MODEL = os.environ.get("GROQ_MODEL") or "openai/gpt-oss-120b"
 last_error = None
 
 
@@ -47,13 +47,17 @@ def _chat(system, user, max_tokens=300):
     global last_error
     if not enabled():
         return None
-    body = json.dumps({
+    payload = {
         "model": MODEL,
         "temperature": 0.2,
-        "max_tokens": max_tokens,
+        # reasoning models spend tokens thinking first, so leave headroom
+        "max_tokens": max_tokens + 800,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    }).encode()
+    }
+    if "gpt-oss" in MODEL:
+        payload["reasoning_effort"] = "low"
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(API_URL, data=body, headers={
         "Authorization": f"Bearer {key()}", "Content-Type": "application/json", "User-Agent": "wardline/1.0"})
     try:
@@ -62,7 +66,8 @@ def _chat(system, user, max_tokens=300):
         last_error = None
         return json.loads(data["choices"][0]["message"]["content"])
     except urllib.error.HTTPError as e:
-        last_error = "daily free limit reached" if e.code == 429 else f"HTTP {e.code}"
+        last_error = {429: "daily free limit reached", 401: "API key not accepted, check GROQ_API_KEY",
+                      404: f"model '{MODEL}' not found, set GROQ_MODEL to a current Groq model"}.get(e.code, f"HTTP {e.code}")
     except Exception as e:  # network, timeout, bad JSON
         last_error = type(e).__name__
     return None
