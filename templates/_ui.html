@@ -40,7 +40,7 @@
 </form>
 {%- endmacro %}
 
-{% macro agent_name(key) -%}{{ agents[key].name if key in agents else ('Staff' if key == 'staff' else key|capitalize) }}{%- endmacro %}
+{% macro agent_name(key) -%}{%- if key in agents -%}{{ agents[key].name }}{%- elif key and key.startswith('staff:') -%}{{ key[6:] }}{%- elif key == 'staff' -%}Staff{%- else -%}{{ (key or '')|capitalize }}{%- endif -%}{%- endmacro %}
 
 {% macro bed_tile(b, allow_discharge=False) -%}
 {% set due = b.status == 'occupied' and b.expected_discharge and b.expected_discharge <= today.isoformat() %}

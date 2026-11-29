@@ -32,6 +32,13 @@
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
       <a href="{{ url_for('audit') }}" class="{{ 'on' if here == 'audit' }}">{{ ui.icon('file') }}<span class="lbl">Audit log</span></a>
     </nav>
+    {% if user %}
+    <div class="me">
+      <span class="av">{{ user.name|initials }}</span>
+      <div class="me-text"><div class="nm">{{ user.name }}</div><div class="muted">{{ user.role }}</div></div>
+      <form method="post" action="{{ url_for('logout') }}"><button class="btn small quiet" title="Sign out">Sign out</button></form>
+    </div>
+    {% endif %}
     <div class="side-foot">
       Admin work only. Agents never read or change diagnoses, orders or medication records.
       {% if on_vercel %}<br><br>Demo data. It resets when the server restarts.{% endif %}

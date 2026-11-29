@@ -9,6 +9,10 @@ Hospital operations console where rule-based agents run the admin work (appointm
 
 Open http://127.0.0.1:5000. The database (wardline.db) is created with demo data on first run. Reset it with `python db.py` or the button in the sidebar.
 
+## Sign in
+
+The app opens on a sign-in page. It is a demo login: any name and any password work. The name you type labels your actions in the audit log (for example "Nusrat Rahman approved order"). Passwords are not checked or stored, so add real authentication before using it with real patient data.
+
 ## Deploy on Vercel (free)
 
 1. Go to https://vercel.com/new and sign in with GitHub
@@ -61,7 +65,7 @@ Every write goes through `db.write()`, which checks the permission map and logs 
 
 ## Before real use
 
-- Add staff sign-in and roles (today every human action is logged as "staff")
+- Replace the demo sign-in with real accounts and passwords, and limit pages by role
 - Connect an SMS gateway (messages are queued and marked sent locally)
 - Back up wardline.db, or move to PostgreSQL for multi-user use
 - Change `app.secret_key` and run behind a proper server (gunicorn or waitress)

@@ -6,7 +6,7 @@ Reset demo data:  python db.py
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
 
 import ai
 
@@ -22,11 +22,55 @@ db.init()
 
 
 @app.before_request
-def _ensure_db():
+def _ensure_db_and_login():
     # Vercel can clear /tmp between requests; rebuild the demo data if it vanished
     if not db.DB_PATH.exists():
         db.init()
-ACTOR = "staff"  # replace with real sign-in before going live
+    # Demo sign-in: every page needs a name first. The daily cron and static files don't.
+    if request.endpoint in ("login", "static", "cron_run_agents") or session.get("user"):
+        return None
+    return redirect(url_for("login", next=request.path))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    """Demo login: any name and any password are accepted. Nothing is stored except the name."""
+    error = None
+    if request.method == "POST":
+        name = " ".join(request.form.get("name", "").split())[:40]
+        role = request.form.get("role") if request.form.get("role") in ROLES else ROLES[0]
+        if not name:
+            error = "Type your name to sign in"
+        elif not request.form.get("password"):
+            error = "Type any password"
+        else:
+            session.clear()
+            session["user"] = {"name": name, "role": role}
+            con = db.connect()
+            db.log(con, actor(), "signed in", "session", None, f"{name} signed in as {role}")
+            con.commit()
+            con.close()
+            nxt = request.form.get("next") or ""
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("overview"))
+    return render_template("login.html", roles=ROLES, error=error, next=request.args.get("next", ""))
+
+
+@app.post("/logout")
+def logout():
+    if session.get("user"):
+        con = db.connect()
+        db.log(con, actor(), "signed out", "session", None, f"{session['user']['name']} signed out")
+        con.commit()
+        con.close()
+    session.clear()
+    return redirect(url_for("login"))
+ROLES = ["Front desk", "Nurse manager", "Billing", "Admin"]
+
+
+def actor():
+    """Who is doing this, as written in the audit log: staff:<name>."""
+    user = session.get("user")
+    return f"staff:{user['name']}" if user else "staff"
 
 
 @app.template_filter("money")
@@ -80,7 +124,7 @@ def _globals():
     open_exc = con.execute("SELECT COUNT(*) c FROM exceptions WHERE status='open'").fetchone()["c"]
     con.close()
     return {"open_exceptions": open_exc, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
-            "ai_status": ai.status(), "on_vercel": db.ON_VERCEL}
+            "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user")}
 
 
 def back(default="overview"):
@@ -235,10 +279,10 @@ def appointment_action(aid, action):
     a = con.execute("SELECT * FROM appointments WHERE id=?", (aid,)).fetchone()
     if a and action in ("checkin", "complete", "cancel", "noshow"):
         status = {"checkin": "checked in", "complete": "completed", "cancel": "cancelled", "noshow": "no-show"}[action]
-        db.write(con, ACTOR, "UPDATE appointments SET status=? WHERE id=?", (status, aid))
+        db.write(con, actor(), "UPDATE appointments SET status=? WHERE id=?", (status, aid))
         if action == "cancel":
-            db.write(con, ACTOR, "UPDATE slots SET status='free' WHERE id=?", (a["slot_id"],))
-        db.log(con, ACTOR, status, "appointments", aid, "")
+            db.write(con, actor(), "UPDATE slots SET status='free' WHERE id=?", (a["slot_id"],))
+        db.log(con, actor(), status, "appointments", aid, "")
         con.commit()
         flash(f"Visit marked {status}")
     con.close()
@@ -262,10 +306,10 @@ def beds():
 @app.post("/beds/request")
 def bed_request():
     con = db.connect()
-    db.write(con, ACTOR, "INSERT INTO bed_requests (patient_id, ward_id, source, priority, status, created_at) VALUES (?,?,?,?,?,?)",
+    db.write(con, actor(), "INSERT INTO bed_requests (patient_id, ward_id, source, priority, status, created_at) VALUES (?,?,?,?,?,?)",
              (int(request.form["patient_id"]), int(request.form["ward_id"]), request.form["source"],
               request.form["priority"], "waiting", iso(now())))
-    db.log(con, ACTOR, "requested", "bed_requests", None, "New bed request")
+    db.log(con, actor(), "requested", "bed_requests", None, "New bed request")
     con.commit()
     con.close()
     flash("Bed request added. Run the bed agent to place it")
@@ -275,7 +319,7 @@ def bed_request():
 @app.post("/beds/<int:bed_id>/clean")
 def bed_clean(bed_id):
     con = db.connect()
-    AGENTS["beds"].mark_clean(con, bed_id, ACTOR)
+    AGENTS["beds"].mark_clean(con, bed_id, actor())
     con.commit()
     con.close()
     flash("Bed marked ready")
@@ -285,7 +329,7 @@ def bed_clean(bed_id):
 @app.post("/admissions/<int:adm_id>/discharge")
 def do_discharge(adm_id):
     con = db.connect()
-    msg = discharge(con, adm_id, ACTOR)
+    msg = discharge(con, adm_id, actor())
     con.commit()
     con.close()
     flash(msg)
@@ -325,8 +369,8 @@ def supplies():
 def use_stock(item_id):
     con = db.connect()
     qty = max(1, int(request.form.get("qty", 1)))
-    db.write(con, ACTOR, "UPDATE inventory SET on_hand=MAX(0, on_hand-?) WHERE id=?", (qty, item_id))
-    db.log(con, ACTOR, "issued", "inventory", item_id, f"{qty} issued to ward")
+    db.write(con, actor(), "UPDATE inventory SET on_hand=MAX(0, on_hand-?) WHERE id=?", (qty, item_id))
+    db.log(con, actor(), "issued", "inventory", item_id, f"{qty} issued to ward")
     con.commit()
     con.close()
     flash(f"Issued {qty}")
@@ -338,9 +382,9 @@ def receive_po(po_id):
     con = db.connect()
     po = con.execute("SELECT * FROM purchase_orders WHERE id=? AND status='ordered'", (po_id,)).fetchone()
     if po:
-        db.write(con, ACTOR, "UPDATE inventory SET on_hand=on_hand+? WHERE id=?", (po["qty"], po["item_id"]))
-        db.write(con, ACTOR, "UPDATE purchase_orders SET status='received' WHERE id=?", (po_id,))
-        db.log(con, ACTOR, "received", "purchase_orders", po_id, f"{po['qty']} received")
+        db.write(con, actor(), "UPDATE inventory SET on_hand=on_hand+? WHERE id=?", (po["qty"], po["item_id"]))
+        db.write(con, actor(), "UPDATE purchase_orders SET status='received' WHERE id=?", (po_id,))
+        db.log(con, actor(), "received", "purchase_orders", po_id, f"{po['qty']} received")
         con.commit()
         flash("Delivery received and stock updated")
     con.close()
@@ -371,7 +415,7 @@ def messages():
 @app.post("/messages/inbound")
 def inbound():
     con = db.connect()
-    db.write(con, ACTOR, "INSERT INTO messages (patient_id, direction, kind, body, status, created_at) VALUES (?,?,?,?,?,?)",
+    db.write(con, actor(), "INSERT INTO messages (patient_id, direction, kind, body, status, created_at) VALUES (?,?,?,?,?,?)",
              (int(request.form["patient_id"]), "in", "patient message", request.form["body"].strip(), "new", iso(now())))
     con.commit()
     con.close()
@@ -393,7 +437,7 @@ def exceptions():
 @app.post("/exceptions/<int:eid>/<decision>")
 def exception_resolve(eid, decision):
     con = db.connect()
-    msg = resolve(con, eid, "approve" if decision == "approve" else "reject", ACTOR)
+    msg = resolve(con, eid, "approve" if decision == "approve" else "reject", actor())
     con.commit()
     con.close()
     flash(msg)
@@ -403,17 +447,19 @@ def exception_resolve(eid, decision):
 @app.route("/log")
 def audit():
     con = db.connect()
-    actor = request.args.get("actor")
+    who = request.args.get("actor")
     since = request.args.get("since", type=int)
     where, args = [], []
-    if actor:
-        where.append("actor=?"); args.append(actor)
+    if who == "staff":
+        where.append("(actor = 'staff' OR actor LIKE 'staff:%')")
+    elif who:
+        where.append("actor=?"); args.append(who)
     if since is not None:
         where.append("id>?"); args.append(since)
     q = "SELECT * FROM audit_log" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 500"
     rows = con.execute(q, args).fetchall()
     con.close()
-    return render_template("log.html", rows=rows, actor=actor, since=since)
+    return render_template("log.html", rows=rows, actor=who, since=since)
 
 
 @app.route("/agents")

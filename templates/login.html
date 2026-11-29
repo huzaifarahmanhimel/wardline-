@@ -1,0 +1,49 @@
+{% import "_ui.html" as ui with context %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Wardline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-page">
+<main class="login">
+  <section class="login-panel">
+    <div class="logo" style="padding:0 0 32px"><span class="logo-mark"></span>Wardline</div>
+    <h1>Sign in to the operations console</h1>
+    <p class="sub">Appointments, beds, rosters, supplies, billing and patient messages in one place.</p>
+
+    <form method="post" class="login-form" autocomplete="off">
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="field"><label for="name">Your name</label>
+        <input id="name" name="name" placeholder="Nusrat Rahman" required autofocus value="{{ request.form.get('name', '') }}"></div>
+      <div class="field"><label for="role">Role</label>
+        <select id="role" name="role">{% for r in roles %}<option {{ 'selected' if request.form.get('role') == r }}>{{ r }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="password">Password</label>
+        <input id="password" name="password" type="password" placeholder="Any password" required></div>
+      {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
+      <button class="btn primary" style="width:100%;height:40px">Sign in</button>
+    </form>
+
+    <p class="login-note"><span class="dot accent"></span>Demo mode: any name and password signs you in. Your name is used only to label your actions in the audit log.</p>
+  </section>
+
+  <aside class="login-side" aria-hidden="true">
+    <div class="login-board">
+      <div class="lb-head"><span>Bed board</span><span class="mono muted">29/36</span></div>
+      <div class="lb-grid">
+        {% for s in ['occ','due','occ','free','occ','clean','occ','occ','due','occ','free','occ','occ','occ','due','occ','blocked','occ','occ','free','occ','due','occ','occ'] %}
+        <div class="lb-bed {{ s }}"><span class="mono">{{ 'ABCD'[loop.index0 // 6] }}{{ '%02d'|format(loop.index0 % 6 + 1) }}</span></div>
+        {% endfor %}
+      </div>
+      <div class="lb-foot">
+        <span><i class="lb-key occ"></i>Occupied</span><span><i class="lb-key due"></i>Due out today</span><span><i class="lb-key free"></i>Free</span><span><i class="lb-key clean"></i>Cleaning</span>
+      </div>
+    </div>
+    <p class="login-quote">Six agents handle the routine work. Anything clinical, costly or unusual waits for a person.</p>
+  </aside>
+</main>
+</body>
+</html>

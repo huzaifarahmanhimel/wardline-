@@ -123,7 +123,8 @@ def write(con, actor, sql, params=()):
     if not m:
         raise ValueError("write() only accepts INSERT, UPDATE or DELETE")
     table = m.group(1).lower()
-    allowed = PERMISSIONS.get(actor, set())
+    # people sign in as "staff:<name>" and may write to any admin table; agents only to their own
+    allowed = None if actor == "staff" or actor.startswith("staff:") else PERMISSIONS.get(actor, set())
     if allowed is not None and table not in allowed:
         con.execute(
             "INSERT INTO audit_log (ts, actor, action, entity, detail) VALUES (?,?,?,?,?)",
