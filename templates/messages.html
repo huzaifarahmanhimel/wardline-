@@ -5,38 +5,210 @@
 <div class="page-head">
   <div>
     <h1>Patient messages</h1>
-    <p class="sub">Confirmations, reminders, discharge packs and surveys go out on their own. Admin questions in English, Bangla or Banglish get an AI-drafted reply. Questions about symptoms or medicines are never answered; they go to the nurse station.</p>
+    <p class="sub">One conversation per patient. Admin questions get an automatic reply in English, Bangla or Banglish. Questions about symptoms or medicines are never answered automatically; they go to the nurse station.</p>
   </div>
+  <button type="button" class="btn" id="newmsg">{{ ui.icon('message') }}Log or send a message</button>
 </div>
 
-<div class="split">
-  <section class="card">
-    <div class="card-head"><h2>Inbox and outbox</h2><span class="mono muted">Latest 60</span></div>
-    {% if rows %}
-    <table>
-      <tr><th style="width:52px"></th><th>Patient</th><th>Message</th><th>Status</th><th class="num">Time</th></tr>
-      {% for m in rows %}
-      <tr>
-        <td class="mono muted">{{ 'In' if m.direction == 'in' else 'Out' }}</td>
-        <td>{{ ui.who(m.pname, m.mrn) }}</td>
-        <td><div class="muted" style="font-size:12px">{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} Reply drafted by AI{% else %}{{ m.kind|capitalize }}{% endif %}</div><div class="bubble">{{ m.body }}</div></td>
-        <td><span class="status"><span class="dot {{ {'sent':'ok','answered':'ok','with nurse':'warn','with front desk':'warn','new':'accent','handled by staff':'ok'}.get(m.status, '') }}"></span>{{ m.status|capitalize }}</span></td>
-        <td class="num mono muted">{{ (m.send_at or m.created_at)|dt('%d %b %H:%M') }}</td>
-      </tr>
+<div class="bed-sum">
+  <button class="bs-item" data-filter="needs"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.needs }}">{{ totals.needs }}</span><span>Need a reply</span></button>
+  <button class="bs-item" data-filter="nurse"><span class="bs-n mono" style="{{ 'color:var(--neg)' if totals.nurse }}">{{ totals.nurse }}</span><span>Waiting for a nurse</span></button>
+  <button class="bs-item" data-filter="queued"><span class="bs-n mono">{{ totals.queued }}</span><span>Queued to send</span></button>
+  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.sent_today }}</span><span>Sent today</span></div>
+  <div class="bs-item bs-static"><span class="bs-n mono accent-text">{{ totals.auto }}</span><span>Answered automatically today</span></div>
+</div>
+
+<section class="card inbox">
+  <div class="inbox-list">
+    <div class="inbox-tools">
+      <div class="search">{{ ui.icon('search') }}<input id="tq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
+      <div class="tabs bed-filters" role="group" aria-label="Filter conversations">
+        <button class="on" data-filter="all">All</button>
+        <button data-filter="needs">Need reply <span class="mono muted">{{ totals.needs }}</span></button>
+        <button data-filter="nurse">Nurse <span class="mono muted">{{ totals.nurse }}</span></button>
+        <button data-filter="queued">Queued</button>
+      </div>
+    </div>
+    <div class="threads">
+      {% for t in threads %}
+      <button type="button" class="thread {{ 'needs' if t.needs }}{{ ' nurse' if t.nurse }}" data-pid="{{ t.pid }}"
+        data-needs="{{ 1 if t.needs else 0 }}" data-nurse="{{ 1 if t.nurse else 0 }}" data-queued="{{ 1 if t.queued else 0 }}" data-q="{{ (t.name ~ ' ' ~ t.mrn)|lower }}">
+        <span class="av">{{ t.name|initials }}</span>
+        <span class="th-mid">
+          <span class="th-top"><span class="th-name">{{ t.name }}</span><span class="mono muted th-at">{{ t.at|ago }}</span></span>
+          <span class="th-last">{% if t.last.direction == 'out' %}<span class="muted">You: </span>{% endif %}{{ t.last.body }}</span>
+          <span class="th-tags">
+            {% if t.nurse %}<span class="pill no">Nurse station{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>
+            {% elif t.needs %}<span class="pill wait">Needs reply{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>{% endif %}
+            {% if t.queued %}<span class="pill">{{ t.queued }} queued</span>{% endif %}
+          </span>
+        </span>
+      </button>
       {% endfor %}
-    </table>
-    {% else %}<div class="empty">No messages</div>{% endif %}
-  </section>
+      <div class="empty" id="nothreads" hidden>Nothing matches</div>
+    </div>
+  </div>
+  <div class="inbox-pane" id="pane">
+    <div class="empty pane-empty">{{ ui.icon('message') }}<span>Pick a conversation</span></div>
+  </div>
+</section>
 
-  <section class="card">
-    <div class="card-head"><h2>Log an incoming message</h2></div>
-    <form class="card-body" method="post" action="{{ url_for('inbound') }}">
-      <div class="field"><label for="mp">From</label>
-        <select id="mp" name="patient_id">{% for p in patients %}<option value="{{ p.id }}">{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="mb">Message</label><textarea id="mb" name="body" required placeholder="What time are visiting hours?"></textarea></div>
-      <button class="btn" style="width:100%">Add to inbox</button>
-      <p class="muted" style="font-size:12px;margin:12px 0 0">Use this for SMS or call-centre notes until a gateway is connected.</p>
-    </form>
-  </section>
-</div>
+{# ---------- one conversation #}
+{% for t in threads %}
+<template id="t-thread-{{ t.pid }}">
+  <div class="cv-head">
+    <button type="button" class="btn small quiet cv-back" aria-label="Back">{{ ui.icon('left') }}</button>
+    <div class="cv-who"><span class="th-name">{{ t.name }}</span><span class="muted mono">{{ t.mrn }} · <a class="go-link" href="tel:{{ t.phone }}">{{ t.phone }}</a></span></div>
+    <a class="btn small quiet" href="{{ url_for('patient', pid=t.pid) }}">{{ ui.icon('user') }}Profile</a>
+  </div>
+  {% if t.nurse %}
+  <div class="cv-alert">This patient asked about symptoms or medicines. A nurse should call them back. Mark it handled once that's done.</div>
+  {% endif %}
+  <div class="cv-body">
+    {% set ns = namespace(d='') %}
+    {% for m in t.msgs %}{% set at = m.send_at or m.created_at %}
+    {% if at[:10] != ns.d %}{% set ns.d = at[:10] %}<div class="cv-day">{{ at|dt('%a %d %b') }}</div>{% endif %}
+    <div class="msg {{ m.direction }}">
+      <div class="bubble-{{ m.direction }}">{{ m.body }}</div>
+      <div class="msg-meta mono">
+        {% if m.direction == 'out' %}{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} {% endif %}{{ m.kind|capitalize }} · {% endif %}
+        {{ at|dt('%H:%M') }}
+        {% if m.direction == 'out' %} · <span class="ms-{{ m.status }}">{{ {'sent': 'Sent', 'queued': 'Queued', 'scheduled': 'Scheduled ' ~ (m.send_at|dt('%a %H:%M'))}.get(m.status, m.status) }}</span>
+        {% else %} · <span class="ms-{{ m.status|replace(' ', '-') }}">{{ m.status|capitalize }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <form class="cv-reply" method="post" action="{{ url_for('message_reply', pid=t.pid) }}">
+    <div class="quick">{% for q in quick %}<button type="button" class="qr" data-text="{{ q }}">{{ q.split('.')[0][:34] }}{{ '…' if q.split('.')[0]|length > 34 }}</button>{% endfor %}</div>
+    <textarea name="body" rows="2" placeholder="Write a reply" aria-label="Reply"></textarea>
+    <div class="cv-row">
+      {% if not t.nurse %}<button type="button" class="btn small draft" data-pid="{{ t.pid }}">{{ ui.icon('sparkle') }}Draft a reply</button>{% endif %}
+      <span class="muted dr-small draft-why"></span>
+      {% if t.needs or t.nurse %}<button type="submit" formaction="{{ url_for('message_handled', pid=t.pid) }}" class="btn small quiet">Mark handled</button>{% endif %}
+      <button class="btn go small">Send</button>
+    </div>
+  </form>
+</template>
+{% endfor %}
+
+{# ---------- log incoming or start a new message #}
+<template id="t-new">
+  <div class="dr-head">
+    <div><div class="mono muted">SMS, phone or front desk</div><h2 class="dr-title">New message</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <form method="post" class="dr-qb new-form" action="{{ url_for('inbound') }}">
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="dir" value="in" checked><span>Patient sent us</span></label>
+      <label><input type="radio" name="dir" value="out"><span>We send to patient</span></label>
+    </div>
+    <label>Patient</label>
+    <input class="pfind" placeholder="Type a name, MRN or phone" autocomplete="off" aria-label="Find patient">
+    <div class="pick-list"></div>
+    <input type="hidden" name="patient_id" required>
+    <label for="nb">Message</label>
+    <textarea id="nb" name="body" rows="3" required placeholder="What time are visiting hours?"></textarea>
+    <button class="btn go" style="width:100%" disabled>Pick a patient first</button>
+    <p class="muted dr-small new-hint" style="margin:0">The messages agent reads it straight away: it answers admin questions, and sends anything about symptoms to the nurse station.</p>
+  </form>
+</template>
+
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+
+<script>
+{
+  const PATIENTS = {{ patients|tojson }};
+  const pane = document.getElementById('pane'), drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const mobile = () => window.innerWidth <= 760;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; drawer.classList.remove('full'); document.body.classList.remove('noscroll'); };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+
+  const wire = root => {
+    const body = root.querySelector('.cv-body'); if (body) body.scrollTop = body.scrollHeight;
+    const ta = root.querySelector('textarea');
+    root.querySelectorAll('.qr').forEach(q => q.addEventListener('click', () => { ta.value = q.dataset.text; ta.focus(); }));
+    const back = root.querySelector('.cv-back'); if (back) back.addEventListener('click', close);
+    const d = root.querySelector('.draft'), why = root.querySelector('.draft-why');
+    if (d) d.addEventListener('click', async () => {
+      d.disabled = true; why.textContent = 'Drafting…';
+      try {
+        const r = await (await fetch('/messages/' + d.dataset.pid + '/draft', {method: 'POST'})).json();
+        if (r.error) { why.textContent = r.error; }
+        else { ta.value = r.draft; why.textContent = (r.source === 'ai' ? 'AI draft' : 'Standard reply') + '. Read it before sending'; ta.focus(); }
+      } catch (e) { why.textContent = 'Could not draft, write it yourself'; }
+      finally { d.disabled = false; }
+    });
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ta.form.requestSubmit(); });
+    root.querySelector('form').addEventListener('submit', e => {
+      const s = e.submitter;
+      if (!(s && s.formAction.includes('/handled')) && !ta.value.trim()) { e.preventDefault(); ta.focus(); }
+    });
+  };
+
+  const openThread = pid => {
+    const t = document.getElementById('t-thread-' + pid); if (!t) return;
+    document.querySelectorAll('.thread').forEach(x => x.classList.toggle('on', x.dataset.pid == pid));
+    if (mobile()) {
+      drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true)); drawer.classList.add('full');
+      drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll'); wire(drawer);
+    } else {
+      pane.innerHTML = ''; pane.appendChild(t.content.cloneNode(true)); wire(pane);
+    }
+    history.replaceState(null, '', '?p=' + pid);
+  };
+  document.querySelectorAll('.thread').forEach(b => b.addEventListener('click', () => openThread(b.dataset.pid)));
+  const start = {{ open_pid or 'null' }} || (!mobile() && document.querySelector('.thread') ? document.querySelector('.thread').dataset.pid : null);
+  if (start) openThread(start);
+
+  // filters
+  let filter = 'all';
+  const apply = () => {
+    const q = document.getElementById('tq').value.trim().toLowerCase(); let n = 0;
+    document.querySelectorAll('.thread').forEach(t => {
+      const ok = (filter === 'all' || t.dataset[filter] === '1') && (!q || t.dataset.q.includes(q));
+      t.hidden = !ok; n += ok;
+    });
+    document.getElementById('nothreads').hidden = n > 0;
+  };
+  document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll('.inbox-tools [data-filter]').forEach(x => x.classList.toggle('on', x.dataset.filter === filter));
+    apply();
+  }));
+  document.getElementById('tq').addEventListener('input', apply);
+
+  // new message
+  document.getElementById('newmsg').addEventListener('click', () => {
+    drawer.innerHTML = ''; drawer.appendChild(document.getElementById('t-new').content.cloneNode(true));
+    drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    const f = drawer.querySelector('.new-form'), q = f.querySelector('.pfind'), list = f.querySelector('.pick-list'), go = f.querySelector('button.go');
+    let name = '';
+    const label = () => { go.textContent = name ? (f.dir.value === 'in' ? 'Log message from ' : 'Send to ') + name : 'Pick a patient first'; };
+    f.querySelectorAll('input[name=dir]').forEach(r => r.addEventListener('change', () => {
+      f.action = f.dir.value === 'in' ? '{{ url_for("inbound") }}' : (f.patient_id.value ? '/messages/' + f.patient_id.value + '/send' : '');
+      f.querySelector('.new-hint').textContent = f.dir.value === 'in'
+        ? 'The messages agent reads it straight away: it answers admin questions, and sends anything about symptoms to the nurse station.'
+        : 'Sent now as a staff message.';
+      label();
+    }));
+    const render = () => {
+      const s = q.value.trim().toLowerCase();
+      const hits = PATIENTS.filter(p => !s || (p.name + ' ' + p.mrn + ' ' + p.phone).toLowerCase().includes(s)).slice(0, 5);
+      list.innerHTML = hits.map(p => `<button type="button" class="pick" data-id="${p.id}" data-name="${esc(p.name)}"><span>${esc(p.name)}</span><span class="mono muted">${esc(p.mrn)}</span></button>`).join('');
+      list.querySelectorAll('.pick').forEach(x => x.addEventListener('click', () => {
+        list.querySelectorAll('.pick').forEach(y => y.classList.toggle('on', y === x));
+        f.patient_id.value = x.dataset.id; name = x.dataset.name; go.disabled = false;
+        if (f.dir.value === 'out') f.action = '/messages/' + x.dataset.id + '/send';
+        label();
+      }));
+    };
+    q.addEventListener('input', render); render(); q.focus();
+  });
+}
+</script>
 {% endblock %}

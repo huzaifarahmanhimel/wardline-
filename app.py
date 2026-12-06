@@ -1294,25 +1294,137 @@ def statement(pid):
                            hospital=HOSPITAL, words=amount_words)
 
 
+OPEN_IN = ("new", "with front desk", "with nurse")
+
+
 @app.route("/messages")
 def messages():
     con = db.connect()
-    rows = con.execute("SELECT m.*, p.name pname, p.mrn FROM messages m JOIN patients p ON p.id=m.patient_id "
-                       "ORDER BY m.id DESC LIMIT 60").fetchall()
-    patients = con.execute("SELECT id, name, mrn FROM patients ORDER BY name").fetchall()
+    rows = con.execute("SELECT m.*, p.name pname, p.mrn, p.phone FROM messages m JOIN patients p ON p.id=m.patient_id "
+                       "ORDER BY COALESCE(m.send_at, m.created_at), m.id").fetchall()
+    threads = {}
+    for m in rows:
+        t = threads.setdefault(m["patient_id"], {"pid": m["patient_id"], "name": m["pname"], "mrn": m["mrn"], "phone": m["phone"], "msgs": []})
+        t["msgs"].append(dict(m))
+    today = date.today().isoformat()
+    for t in threads.values():
+        last = t["msgs"][-1]
+        t["last"] = last
+        t["at"] = last["send_at"] or last["created_at"]
+        open_in = [m for m in t["msgs"] if m["direction"] == "in" and m["status"] in OPEN_IN]
+        t["nurse"] = any(m["status"] == "with nurse" for m in open_in)
+        t["needs"] = bool(open_in) and not t["nurse"]
+        t["new"] = any(m["status"] == "new" for m in open_in)
+        t["queued"] = sum(m["direction"] == "out" and m["status"] in ("queued", "scheduled") for m in t["msgs"])
+        t["msgs"] = t["msgs"][-30:]
+        if open_in:
+            t["waiting_min"] = int((now() - datetime.fromisoformat(open_in[0]["created_at"])).total_seconds() // 60)
+    order = sorted(threads.values(), key=lambda t: (not (t["needs"] or t["nurse"]), t["at"]), reverse=False)
+    urgent = [t for t in order if t["needs"] or t["nurse"]]
+    rest = sorted([t for t in order if not (t["needs"] or t["nurse"])], key=lambda t: t["at"], reverse=True)
+    threads_list = urgent + rest[:80]
+    totals = {"needs": sum(t["needs"] for t in threads.values()), "nurse": sum(t["nurse"] for t in threads.values()),
+              "queued": sum(m["direction"] == "out" and m["status"] in ("queued", "scheduled") for m in rows),
+              "sent_today": sum(m["direction"] == "out" and m["status"] == "sent" and (m["send_at"] or "")[:10] == today for m in rows),
+              "auto": sum(m["direction"] == "out" and m["kind"] in ("AI reply", "reply") and (m["created_at"] or "")[:10] == today for m in rows)}
+    patients = con.execute("SELECT id, name, mrn, phone FROM patients ORDER BY name").fetchall()
     con.close()
-    return render_template("messages.html", rows=rows, patients=patients)
+    from agents import CommsAgent
+    quick = [r for _, r in CommsAgent.ADMIN_REPLIES] + ["Thank you. A member of our team will call you back shortly."]
+    return render_template("messages.html", threads=threads_list, totals=totals, patients=[dict(p) for p in patients],
+                           quick=quick, open_pid=request.args.get("p", type=int))
+
+
+def close_thread(con, who, pid):
+    """Mark open questions from a patient as handled and clear their alerts."""
+    ids = [r["id"] for r in con.execute(f"SELECT id FROM messages WHERE patient_id=? AND direction='in' AND status IN ({','.join('?' * len(OPEN_IN))})",
+                                        (pid, *OPEN_IN))]
+    for mid in ids:
+        db.write(con, who, "UPDATE messages SET status='handled by staff' WHERE id=?", (mid,))
+    for e in con.execute("SELECT * FROM exceptions WHERE status='open' AND kind IN ('clinical_message','unmatched_message')").fetchall():
+        if json.loads(e["action"] or "{}").get("message_id") in ids:
+            db.write(con, who, "UPDATE exceptions SET status='approved', resolved_by=?, resolved_at=? WHERE id=?", (who, iso(now()), e["id"]))
+    return len(ids)
+
+
+@app.post("/messages/<int:pid>/reply")
+def message_reply(pid):
+    body = (request.form.get("body") or "").strip()
+    con = db.connect()
+    p = con.execute("SELECT name FROM patients WHERE id=?", (pid,)).fetchone()
+    if not body or not p:
+        con.close()
+        flash("Write a reply first")
+        return redirect(url_for("messages", p=pid))
+    who = actor()
+    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
+             (pid, "out", "staff reply", body, "sent", iso(now()), iso(now())))
+    n = close_thread(con, who, pid)
+    db.log(con, who, "replied", "messages", pid, f"To {p['name']}: {body[:80]}")
+    con.commit()
+    con.close()
+    flash(f"Reply sent to {p['name']}" + (f". {n} open {'question' if n == 1 else 'questions'} closed" if n else ""))
+    return redirect(url_for("messages", p=pid))
+
+
+@app.post("/messages/<int:pid>/handled")
+def message_handled(pid):
+    """For when the answer happened elsewhere, like a nurse calling the patient back."""
+    con = db.connect()
+    n = close_thread(con, actor(), pid)
+    p = con.execute("SELECT name FROM patients WHERE id=?", (pid,)).fetchone()
+    db.log(con, actor(), "handled", "messages", pid, f"{p['name']}: answered outside the inbox")
+    con.commit()
+    con.close()
+    flash(f"{p['name']} marked as handled")
+    return redirect(url_for("messages", p=pid))
+
+
+@app.post("/messages/<int:pid>/draft")
+def message_draft(pid):
+    """Draft a reply to the latest open question. Never drafts for clinical questions."""
+    from agents import CommsAgent, is_clinical
+    con = db.connect()
+    m = con.execute(f"SELECT * FROM messages WHERE patient_id=? AND direction='in' AND status IN ({','.join('?' * len(OPEN_IN))}) "
+                    "ORDER BY id DESC LIMIT 1", (pid, *OPEN_IN)).fetchone() or \
+        con.execute("SELECT * FROM messages WHERE patient_id=? AND direction='in' ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+    con.close()
+    if not m:
+        return jsonify(error="No question from this patient to reply to")
+    if is_clinical(m["body"]) or m["status"] == "with nurse":
+        return jsonify(error="This is about symptoms or medicines. A nurse should answer it, so no draft is offered")
+    read = ai.read_message(m["body"])
+    if read and read["intent"] == "clinical":
+        return jsonify(error="AI reads this as a clinical question. A nurse should answer it")
+    if read and read["reply"] and read["intent"] != "other" and not is_clinical(read["reply"]):
+        return jsonify(draft=read["reply"], source="ai")
+    rule = next((r for keys, r in CommsAgent.ADMIN_REPLIES if any(k in m["body"].lower() for k in keys)), None)
+    if rule:
+        return jsonify(draft=rule, source="rules")
+    return jsonify(error="No safe draft for this one. Write the reply yourself")
 
 
 @app.post("/messages/inbound")
 def inbound():
+    """Log a message that came by SMS or phone. The messages agent reads it straight away."""
+    pid = int(request.form["patient_id"])
     con = db.connect()
     db.write(con, actor(), "INSERT INTO messages (patient_id, direction, kind, body, status, created_at) VALUES (?,?,?,?,?,?)",
-             (int(request.form["patient_id"]), "in", "patient message", request.form["body"].strip(), "new", iso(now())))
+             (pid, "in", "patient message", request.form["body"].strip(), "new", iso(now())))
+    result = AGENTS["comms"].run(con)
     con.commit()
+    st = con.execute("SELECT status FROM messages WHERE patient_id=? AND direction='in' ORDER BY id DESC LIMIT 1", (pid,)).fetchone()["status"]
     con.close()
-    flash("Message received. Run the messages agent to process it")
-    return back("messages")
+    flash({"answered": "Message logged and answered automatically",
+           "with nurse": "Message logged. It is about symptoms or medicines, so it went to the nurse station",
+           "with front desk": "Message logged. No safe automatic reply, so it needs a person"}.get(st, "Message logged"))
+    return redirect(url_for("messages", p=pid))
+
+
+@app.post("/messages/<int:pid>/send")
+def message_send(pid):
+    """Start a new message to a patient."""
+    return message_reply(pid)
 
 
 @app.route("/exceptions")
