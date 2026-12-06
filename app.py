@@ -245,26 +245,140 @@ def overview():
 def schedule():
     con = db.connect()
     day = request.args.get("date") or date.today().isoformat()
-    providers = con.execute("SELECT * FROM providers").fetchall()
-    appts = con.execute("SELECT a.*, p.name pname, p.mrn FROM appointments a JOIN patients p ON p.id=a.patient_id "
-                        "WHERE date(a.start)=? AND a.status!='cancelled' ORDER BY a.start", (day,)).fetchall()
-    free = {r["provider_id"]: r["c"] for r in con.execute(
-        "SELECT provider_id, COUNT(*) c FROM slots WHERE date(start)=? AND status='free' GROUP BY provider_id", (day,))}
-    by_prov = defaultdict(list)
-    for a in appts:
-        by_prov[a["provider_id"]].append(a)
-    patients = con.execute("SELECT id, name, mrn FROM patients ORDER BY name").fetchall()
-    con.close()
     d = date.fromisoformat(day)
-    con = db.connect()
+    is_today = d == date.today()
+    t_now = now()
+    providers = con.execute("SELECT * FROM providers").fetchall()
+    appts = con.execute("SELECT a.*, p.name pname, p.mrn, p.phone, p.payer, p.id pid FROM appointments a JOIN patients p ON p.id=a.patient_id "
+                        "WHERE date(a.start)=? AND a.status!='cancelled' ORDER BY a.start", (day,)).fetchall()
+    visits = {r["patient_id"]: r["c"] for r in con.execute(
+        "SELECT patient_id, COUNT(*) c FROM appointments WHERE status IN ('completed','billed') GROUP BY patient_id")}
+    slots = con.execute("SELECT * FROM slots WHERE date(start)=? ORDER BY start", (day,)).fetchall()
+    later_free = con.execute("SELECT s.*, pr.name prov FROM slots s JOIN providers pr ON pr.id=s.provider_id "
+                             "WHERE s.status='free' AND s.start > ? AND date(s.start) <= ? ORDER BY s.start",
+                             (iso(t_now), (d + timedelta(days=7)).isoformat())).fetchall()
+    by_slot = {a["slot_id"]: a for a in appts}
+    timeline = defaultdict(list)
+    for s in slots:
+        a = by_slot.get(s["id"])
+        st = datetime.fromisoformat(s["start"])
+        row = {"slot": s, "t": st, "past": is_today and st < t_now - timedelta(minutes=20)}
+        if a:
+            a = dict(a)
+            a["visits"] = visits.get(a["patient_id"], 0)
+            a["late"] = is_today and a["status"] == "booked" and t_now - timedelta(minutes=90) <= st < t_now - timedelta(minutes=15)
+            a["missed"] = (d < date.today() or is_today) and a["status"] == "booked" and st < t_now - timedelta(minutes=90)
+            if a["status"] == "checked in" and a.get("status_at"):
+                a["wait"] = int((t_now - datetime.fromisoformat(a["status_at"])).total_seconds() // 60)
+            row["a"] = a
+        elif s["status"] != "free":
+            continue
+        timeline[s["provider_id"]].append(row)
+    # the next slot that is not over yet, per doctor, gets a "now" marker
+    if is_today:
+        for pid, rows in timeline.items():
+            for r in rows:
+                if r["t"] + timedelta(minutes=20) > t_now:
+                    r["now"] = True
+                    break
+    every = [r["a"] for rows in timeline.values() for r in rows if r.get("a")]
+    waiting = sorted([a for a in every if a["status"] == "checked in"], key=lambda a: -a.get("wait", 0))
+    prov_name = {p["id"]: p["name"] for p in providers}
+    for a in waiting:
+        a["prov"] = prov_name[a["provider_id"]]
+    totals = {"booked": len(every), "waiting": len(waiting), "longest": waiting[0]["wait"] if waiting and "wait" in waiting[0] else 0,
+              "seen": sum(a["status"] in ("completed", "billed") for a in every),
+              "noshow": sum(a["status"] == "no-show" for a in every),
+              "late": sum(bool(a.get("late")) for a in every),
+              "missed": sum(bool(a.get("missed")) for a in every),
+              "open": sum(1 for rows in timeline.values() for r in rows if not r.get("a") and not r["past"])}
+    patients = con.execute("SELECT id, name, mrn, phone FROM patients ORDER BY name").fetchall()
     strip = []
     for i in range(-3, 4):
         x = d + timedelta(days=i)
         n = con.execute("SELECT COUNT(*) c FROM appointments WHERE date(start)=? AND status!='cancelled'", (x.isoformat(),)).fetchone()["c"]
         strip.append({"day": x, "n": n})
     con.close()
-    return render_template("schedule.html", day=d, strip=strip, providers=providers, by_prov=by_prov, free=free, patients=patients,
+    return render_template("schedule.html", day=d, today=date.today(), is_today=is_today, strip=strip, providers=providers,
+                           timeline=timeline, waiting=waiting, totals=totals, later_free=later_free,
+                           patients=[dict(p) for p in patients],
                            prev=(d - timedelta(days=1)).isoformat(), nxt=(d + timedelta(days=1)).isoformat())
+
+
+def book_exact_slot(con, who, patient_id, slot_id, note=""):
+    """Book a slot a person picked. Same confirmation SMS and symptom check as the agent."""
+    from agents import is_clinical
+    s = con.execute("SELECT s.*, pr.name prov, pr.room FROM slots s JOIN providers pr ON pr.id=s.provider_id WHERE s.id=? AND s.status='free'",
+                    (slot_id,)).fetchone()
+    p = con.execute("SELECT * FROM patients WHERE id=?", (patient_id,)).fetchone()
+    if not s or not p:
+        return None, "That slot was just taken. Pick another"
+    db.write(con, who, "UPDATE slots SET status='booked' WHERE id=?", (slot_id,))
+    cur = db.write(con, who, "INSERT INTO appointments (patient_id, provider_id, slot_id, start, status, note, created_by, created_at) "
+                             "VALUES (?,?,?,?,?,?,?,?)", (patient_id, s["provider_id"], slot_id, s["start"], "booked", note, who, iso(now())))
+    when = datetime.fromisoformat(s["start"])
+    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
+             (patient_id, "out", "confirmation", f"Your visit with {s['prov']} is booked for {when:%a %d %b, %H:%M} in {s['room']}. "
+              "Reply R to reschedule.", "queued", iso(now()), iso(now())))
+    db.log(con, who, "booked", "appointments", cur.lastrowid, f"{p['name']} with {s['prov']} at {when:%d %b %H:%M}")
+    if is_clinical(note):
+        db.raise_exception(con, who, "clinical_note", f"Booking note for {p['name']} mentions symptoms",
+                           f"Note: \"{note}\". A nurse should check whether this needs a sooner or different visit.", {"type": "ack"})
+    return cur.lastrowid, f"Booked {p['name']} with {s['prov']} at {when:%a %d %b, %H:%M}. Confirmation SMS queued"
+
+
+@app.post("/slots/<int:slot_id>/book")
+def book_slot(slot_id):
+    con = db.connect()
+    _, msg = book_exact_slot(con, actor(), request.form.get("patient_id", type=int), slot_id, request.form.get("note", "").strip())
+    con.commit()
+    con.close()
+    flash(msg)
+    return back("schedule")
+
+
+@app.post("/schedule/missed")
+def mark_missed():
+    """Mark every booked visit more than 90 minutes past its time as a no-show, for one day."""
+    day = request.form.get("day") or date.today().isoformat()
+    cutoff = iso(now() - timedelta(minutes=90))
+    con = db.connect()
+    rows = con.execute("SELECT id FROM appointments WHERE date(start)=? AND status='booked' AND start < ?", (day, cutoff)).fetchall()
+    for r in rows:
+        db.write(con, actor(), "UPDATE appointments SET status='no-show' WHERE id=?", (r["id"],))
+    if rows:
+        db.log(con, actor(), "no-show", "appointments", None, f"{len(rows)} visits on {day} marked no-show")
+    con.commit()
+    con.close()
+    flash(f"{len(rows)} visits marked no-show" if rows else "No missed visits to mark")
+    return redirect(url_for("schedule", date=day))
+
+
+@app.post("/appointments/<int:aid>/move")
+def appointment_move(aid):
+    """Move a visit to another free slot. The old slot opens up again."""
+    con = db.connect()
+    a = con.execute("SELECT a.*, p.name pname FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE a.id=? AND a.status='booked'",
+                    (aid,)).fetchone()
+    s = con.execute("SELECT s.*, pr.name prov, pr.room FROM slots s JOIN providers pr ON pr.id=s.provider_id WHERE s.id=? AND s.status='free'",
+                    (request.form.get("slot_id", type=int),)).fetchone()
+    if not a or not s:
+        con.close()
+        flash("Pick a free slot to move to")
+        return back("schedule")
+    who = actor()
+    db.write(con, who, "UPDATE slots SET status='free' WHERE id=?", (a["slot_id"],))
+    db.write(con, who, "UPDATE slots SET status='booked' WHERE id=?", (s["id"],))
+    db.write(con, who, "UPDATE appointments SET slot_id=?, start=?, provider_id=?, reminded=0 WHERE id=?", (s["id"], s["start"], s["provider_id"], aid))
+    when = datetime.fromisoformat(s["start"])
+    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
+             (a["patient_id"], "out", "confirmation", f"Your visit has moved to {when:%a %d %b, %H:%M} with {s['prov']} in {s['room']}.",
+              "queued", iso(now()), iso(now())))
+    db.log(con, who, "rescheduled", "appointments", aid, f"{a['pname']} to {when:%d %b %H:%M} with {s['prov']}")
+    con.commit()
+    con.close()
+    flash(f"{a['pname']} moved to {when:%a %d %b, %H:%M} with {s['prov']}. The patient gets an SMS")
+    return redirect(url_for("schedule", date=s["start"][:10]))
 
 
 @app.post("/schedule/book")
@@ -304,7 +418,8 @@ def appointment_action(aid, action):
         if action == "complete":
             AGENTS["billing"].run(con)  # the visit bill, with the clinic package and any extras, is made right away
         con.commit()
-        flash(f"Visit marked {status}" + (". Bill created automatically" if action == "complete" else ""))
+        p = con.execute("SELECT name FROM patients WHERE id=?", (a["patient_id"],)).fetchone()
+        flash(f"{p['name']}: {status}" + (". Bill created automatically" if action == "complete" else ". Slot is open again" if action == "cancel" else ""))
     con.close()
     return back("schedule")
 

@@ -1,47 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Appointments<script>
-{
-  const btn = document.getElementById('suggest'), why = document.getElementById('why');
-  btn.addEventListener('click', async () => {
-    const reason = document.getElementById('note').value.trim();
-    if (!reason) { why.textContent = 'Type a reason first'; return; }
-    btn.disabled = true; why.textContent = 'Thinking…';
-    try {
-      const r = await fetch('{{ url_for("suggest_clinic") }}', {method: 'POST', body: new URLSearchParams({reason})});
-      const d = await r.json();
-      if (d.error) { why.textContent = d.error; return; }
-      document.getElementById('prov').value = d.provider_id;
-      why.textContent = (d.source === 'ai' ? 'AI suggests ' : 'Rules suggest ') + d.clinic + '. ' + (d.why || '') + ' Check before booking.';
-    } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
-    finally { btn.disabled = false; }
-  });
-}
-</script>
-{% endblock %}
-{% block top_actions %}{{ ui.run('scheduling', 'Send reminders') }}{{ super() }}<script>
-{
-  const btn = document.getElementById('suggest'), why = document.getElementById('why');
-  btn.addEventListener('click', async () => {
-    const reason = document.getElementById('note').value.trim();
-    if (!reason) { why.textContent = 'Type a reason first'; return; }
-    btn.disabled = true; why.textContent = 'Thinking…';
-    try {
-      const r = await fetch('{{ url_for("suggest_clinic") }}', {method: 'POST', body: new URLSearchParams({reason})});
-      const d = await r.json();
-      if (d.error) { why.textContent = d.error; return; }
-      document.getElementById('prov').value = d.provider_id;
-      why.textContent = (d.source === 'ai' ? 'AI suggests ' : 'Rules suggest ') + d.clinic + '. ' + (d.why || '') + ' Check before booking.';
-    } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
-    finally { btn.disabled = false; }
-  });
-}
-</script>
-{% endblock %}
+{% block title %}Appointments{% endblock %}
+{% block top_actions %}{{ ui.run('scheduling', 'Send reminders') }}{{ super() }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Outpatient appointments</h1>
-    <p class="sub">The scheduling agent books the first open slot, confirms by SMS and reminds patients a day ahead. Booking notes that mention symptoms go to a nurse.</p>
+    <p class="sub">Tap a visit to check in, mark seen or move it. Tap an open slot to book it straight away. The scheduling agent confirms by SMS and reminds patients a day ahead.</p>
   </div>
 </div>
 
@@ -57,61 +21,266 @@
   <a class="btn quiet" href="{{ url_for('schedule', date=nxt) }}" aria-label="Next day">{{ ui.icon('right') }}</a>
 </div>
 
+{# ---------- at a glance #}
+<div class="bed-sum ap-sum">
+  <button class="bs-item" data-status="all"><span class="bs-n mono">{{ totals.booked }}</span><span>Visits{{ ' today' if is_today }}</span></button>
+  <a class="bs-item" href="#waitroom"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.longest >= 30 }}">{{ totals.waiting }}</span>
+    <span>Waiting now{% if totals.waiting %} · longest {{ totals.longest }} min{% endif %}</span></a>
+  <button class="bs-item" data-status="late"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.late }}">{{ totals.late }}</span><span>Running late, not here yet</span></button>
+  <button class="bs-item" data-status="seen"><span class="bs-n mono">{{ totals.seen }}</span><span>Seen{% if totals.noshow %} · {{ totals.noshow }} no-show{% endif %}</span></button>
+  <button class="bs-item" data-status="open"><span class="bs-n mono accent-text">{{ totals.open }}</span><span>Open slots to book</span></button>
+</div>
+
+{% if totals.missed %}
+<form class="missed-bar" method="post" action="{{ url_for('mark_missed') }}">
+  <input type="hidden" name="day" value="{{ day.isoformat() }}">
+  <span><b class="mono">{{ totals.missed }}</b> booked {{ 'visit' if totals.missed == 1 else 'visits' }} more than 90 minutes past {{ 'its' if totals.missed == 1 else 'their' }} time and not checked in</span>
+  <span class="row-actions"><button type="button" class="btn small quiet" data-status="missed">Show them</button><button class="btn small">Mark all as no-show</button></span>
+</form>
+{% endif %}
+
+<div class="bed-tools">
+  <div class="tabs bed-filters" role="group" aria-label="Filter visits">
+    <button class="on" data-status="all">All</button>
+    <button data-status="come">To come</button>
+    <button data-status="waiting">Waiting</button>
+    <button data-status="seen">Seen</button>
+    <button data-status="open">Open slots</button>
+  </div>
+  <div class="tabs bed-filters doc-filter" role="group" aria-label="Filter by doctor">
+    <button class="on" data-doc="all">All doctors</button>
+    {% for p in providers %}<button data-doc="{{ p.id }}">{{ p.clinic }}</button>{% endfor %}
+  </div>
+  <div class="search bed-search">{{ ui.icon('search') }}<input id="aq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
+</div>
+
 <div class="split wide">
-  <div class="stack">
-    {% for p in providers %}
-    <section class="card">
+  <div class="stack" id="docs">
+    {% for p in providers %}{% set rows = timeline[p.id] %}
+    <section class="card doc" data-doc="{{ p.id }}">
       <div class="card-head">
         <div><h2>{{ p.name }}</h2><div class="muted" style="font-size:13px">{{ p.clinic }} · {{ p.room }}</div></div>
-        <span class="mono muted">{{ by_prov[p.id]|length }} booked · {{ free.get(p.id, 0) }} open</span>
+        {% set booked = rows|selectattr('a')|list|length %}
+        <span class="mono muted">{{ booked }} booked · {{ rows|rejectattr('a')|rejectattr('past')|list|length }} open</span>
       </div>
-      {% if by_prov[p.id] %}
-      <table>
-        <tr><th style="width:80px">Time</th><th>Patient</th><th>Note</th><th>Status</th><th></th></tr>
-        {% for a in by_prov[p.id] %}
-        <tr>
-          <td class="mono">{{ a.start|dt('%H:%M') }}</td>
-          <td>{{ ui.who(a.pname, a.mrn) }}</td>
-          <td class="secondary">{{ a.note or '' }}</td>
-          <td><span class="status"><span class="dot {{ 'ok' if a.status in ('completed','billed') else ('bad' if a.status == 'no-show' else ('warn' if a.status == 'checked in' else '')) }}"></span>{{ a.status|capitalize }}</span></td>
-          <td class="num">
-            {% if a.status in ('booked', 'checked in') %}
-            <div class="row-actions" style="justify-content:flex-end">
-              {% if a.status == 'booked' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
-              {% else %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small">Seen</button></form>{% endif %}
-              <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='noshow') }}"><button class="btn small quiet">No-show</button></form>
-              <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='cancel') }}"><button class="btn small quiet" aria-label="Cancel visit" title="Cancel visit">{{ ui.icon('x') }}</button></form>
-            </div>
-            {% endif %}
-          </td>
-        </tr>
+      {% if rows %}
+      <div class="tl">
+        {% for r in rows %}
+        {% if r.a %}{% set a = r.a %}
+        {% set kind = 'seen' if a.status in ('completed','billed') else ('noshow' if a.status == 'no-show' else ('waiting' if a.status == 'checked in' else 'come')) %}
+        <div class="tl-row v-{{ kind }}{{ ' late' if a.late }}{{ ' missed' if a.missed }}{{ ' past' if r.past and kind != 'waiting' }}{{ ' now' if r.now }}" data-kind="{{ kind }}" data-late="{{ 1 if a.late else 0 }}" data-missed="{{ 1 if a.missed else 0 }}" data-q="{{ (a.pname ~ ' ' ~ a.mrn)|lower }}">
+          <button type="button" class="tl-main" data-appt="{{ a.id }}">
+            <span class="tl-time mono">{{ r.t.strftime('%H:%M') }}{% if r.now %}<span class="now-tag">Now</span>{% endif %}</span>
+            <span class="tl-who"><span class="tl-name">{{ a.pname }}</span><span class="muted tl-sub"><span class="mono">{{ a.mrn }}</span>{% if a.note %} · {{ a.note }}{% endif %}{% if a.visits == 0 %} · first visit{% endif %}</span></span>
+            <span class="tl-status">
+              {% if kind == 'waiting' %}<span class="pill wait">Waiting {{ a.wait }} min</span>
+              {% elif a.missed %}<span class="pill no">Didn't come</span>
+              {% elif a.late %}<span class="pill late">Late</span>
+              {% elif kind == 'seen' %}<span class="pill seen">{{ 'Billed' if a.status == 'billed' else 'Seen' }}</span>
+              {% elif kind == 'noshow' %}<span class="pill no">No-show</span>
+              {% else %}<span class="pill">Booked</span>{% endif %}
+            </span>
+          </button>
+          <span class="tl-act">
+            {% if a.status == 'booked' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
+            {% elif a.status == 'checked in' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form>{% endif %}
+          </span>
+        </div>
+        {% elif not r.past %}
+        <div class="tl-row v-open{{ ' now' if r.now }}" data-kind="open" data-q="">
+          <button type="button" class="tl-main" data-slot="{{ r.slot.id }}" data-slotlabel="{{ r.t.strftime('%a %d %b, %H:%M') }} · {{ p.name }}">
+            <span class="tl-time mono">{{ r.t.strftime('%H:%M') }}{% if r.now %}<span class="now-tag">Now</span>{% endif %}</span>
+            <span class="tl-who"><span class="muted">Open slot</span></span>
+            <span class="tl-status"><span class="pill open">+ Book</span></span>
+          </button>
+        </div>
+        {% endif %}
         {% endfor %}
-      </table>
-      {% else %}<div class="empty">No visits booked</div>{% endif %}
+      </div>
+      {% else %}<div class="empty">No clinic this day</div>{% endif %}
+      <div class="empty doc-empty" hidden>Nothing matches here</div>
     </section>
     {% endfor %}
   </div>
 
-  <section class="card" style="position:sticky;top:16px">
-    <div class="card-head"><h2>Book a visit</h2></div>
-    <form class="card-body" method="post" action="{{ url_for('book') }}">
-      <div class="field"><label for="patient">Patient</label>
-        <select id="patient" name="patient_id" required>{% for p in patients %}<option value="{{ p.id }}">{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="note">Reason for visit</label><input id="note" name="note" placeholder="Knee pain after a fall"></div>
-      <div class="field">
-        <button type="button" class="btn small" id="suggest">{{ ui.icon('sparkle') }}Suggest clinic</button>
-        <div id="why" class="muted" style="font-size:12px;margin-top:8px"></div>
-      </div>
-      <div class="field"><label for="prov">Clinic</label>
-        <select id="prov" name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.clinic }} · {{ p.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label for="day">Preferred day</label><input id="day" type="date" name="day" value="{{ day.isoformat() }}" required></div>
-      <button class="btn go" style="width:100%">Find a slot and book</button>
-      <p class="muted" style="font-size:12px;margin:12px 0 0">If the day is full the agent takes the next open slot and says so.</p>
-    </form>
-  </section>
+  <div class="stack ap-side">
+    {% if is_today %}
+    <section class="card" id="waitroom">
+      <div class="card-head"><h2>Waiting room</h2><span class="mono muted">{{ waiting|length }}</span></div>
+      {% if waiting %}
+      <ul class="queue">
+        {% for a in waiting %}
+        <li class="wr">
+          <div class="wr-top"><span class="tl-name">{{ a.pname }}</span><span class="pill wait {{ 'long' if a.wait >= 30 }} mono">{{ a.wait }} min</span></div>
+          <div class="wr-row"><span class="muted">{{ a.prov }} · {{ a.start|dt('%H:%M') }}</span>
+            <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">No one waiting</div>{% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <div class="card-head"><h2>Book a visit</h2></div>
+      <form class="card-body" method="post" action="{{ url_for('book') }}">
+        <div class="field"><label for="pf">Patient</label>
+          <input id="pf" class="pfind" placeholder="Type a name or MRN" autocomplete="off" aria-label="Find patient">
+          <select id="patient" name="patient_id" class="psel" size="4" required>{% for p in patients %}<option value="{{ p.id }}" {{ 'selected' if loop.first }}>{{ p.name }} · {{ p.mrn }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="note">Reason for visit</label><input id="note" name="note" placeholder="Knee pain after a fall"></div>
+        <div class="field">
+          <button type="button" class="btn small" id="suggest">{{ ui.icon('sparkle') }}Suggest clinic</button>
+          <div id="why" class="muted" style="font-size:12px;margin-top:8px"></div>
+        </div>
+        <div class="field"><label for="prov">Clinic</label>
+          <select id="prov" name="provider_id">{% for p in providers %}<option value="{{ p.id }}">{{ p.clinic }} · {{ p.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="day">Preferred day</label><input id="day" type="date" name="day" value="{{ day.isoformat() }}" required></div>
+        <button class="btn go" style="width:100%">Find a slot and book</button>
+        <p class="muted" style="font-size:12px;margin:12px 0 0">If the day is full the agent takes the next open slot and says so. Or tap an open slot on the left.</p>
+      </form>
+    </section>
+  </div>
 </div>
+
+{# ---------- visit panels #}
+{% for p in providers %}{% for r in timeline[p.id] if r.a %}{% set a = r.a %}
+<template id="t-appt-{{ a.id }}">
+  <div class="dr-head">
+    <div><div class="mono muted">{{ r.t.strftime('%a %d %b, %H:%M') }} · {{ p.room }}</div><h2 class="dr-title">{{ a.pname }}</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <div class="dr-band">{{ ui.band(a.mrn) }}<span class="chip">{{ a.status|capitalize }}{% if a.wait is defined %} · {{ a.wait }} min{% endif %}</span></div>
+  <dl class="kv dr-kv">
+    <dt>Doctor</dt><dd>{{ p.name }}, {{ p.clinic }}</dd>
+    <dt>Reason</dt><dd>{{ a.note or '—' }}</dd>
+    <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ a.phone }}">{{ a.phone }}</a></dd>
+    <dt>Payer</dt><dd>{{ a.payer }}</dd>
+    <dt>History</dt><dd>{{ 'First visit here' if a.visits == 0 else a.visits ~ ' earlier visits' }}</dd>
+  </dl>
+  <div class="dr-actions">
+    <a class="btn" href="{{ url_for('patient', pid=a.pid) }}">{{ ui.icon('user') }}Open profile</a>
+    {% if a.status == 'booked' %}
+    <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn go" style="width:100%">{{ ui.icon('check') }}Check in</button></form>
+    {% elif a.status == 'checked in' %}
+    <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn go" style="width:100%">{{ ui.icon('check') }}Seen and bill</button></form>
+    {% endif %}
+  </div>
+  {% if a.status == 'booked' %}
+  {% if later_free %}
+  <form method="post" action="{{ url_for('appointment_move', aid=a.id) }}" class="dr-move">
+    <label for="mv-{{ a.id }}">Move to another time</label>
+    <div class="row-actions"><select id="mv-{{ a.id }}" name="slot_id">
+      {% set ns = namespace(n=0) %}{% for s in later_free if s.provider_id == p.id and ns.n < 24 %}{% set ns.n = ns.n + 1 %}<option value="{{ s.id }}">{{ s.start|dt('%a %d %b, %H:%M') }}</option>{% endfor %}
+      <optgroup label="Other doctors">{% set ns2 = namespace(n=0) %}{% for s in later_free if s.provider_id != p.id and ns2.n < 12 %}{% set ns2.n = ns2.n + 1 %}<option value="{{ s.id }}">{{ s.start|dt('%a %d, %H:%M') }} · {{ s.prov }}</option>{% endfor %}</optgroup>
+    </select><button class="btn">Move</button></div>
+    <p class="muted dr-small" style="margin:0">The patient gets an SMS with the new time.</p>
+  </form>
+  {% endif %}
+  <div class="dr-row2">
+    <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='noshow') }}"><button class="btn quiet" style="width:100%">Mark no-show</button></form>
+    <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='cancel') }}" class="confirm" data-confirm="Cancel {{ a.pname }}'s visit and open the slot?"><button class="btn quiet" style="width:100%">Cancel visit</button></form>
+  </div>
+  {% elif a.status == 'checked in' %}
+  <div class="dr-row2"><form method="post" action="{{ url_for('appointment_action', aid=a.id, action='cancel') }}" class="confirm" data-confirm="Cancel {{ a.pname }}'s visit?"><button class="btn quiet" style="width:100%">Cancel visit</button></form></div>
+  {% endif %}
+</template>
+{% endfor %}{% endfor %}
+
+{# ---------- quick book into one slot #}
+<template id="t-slot">
+  <div class="dr-head">
+    <div><div class="mono muted slot-label"></div><h2 class="dr-title">Book this slot</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <form method="post" class="slot-form dr-qb">
+    <label>Patient</label>
+    <input class="pfind" placeholder="Type a name, MRN or phone" autocomplete="off" aria-label="Find patient">
+    <div class="pick-list" role="listbox"></div>
+    <input type="hidden" name="patient_id" required>
+    <label for="qn">Reason for visit</label>
+    <input id="qn" name="note" placeholder="Follow-up visit">
+    <button class="btn go" style="width:100%" disabled>Pick a patient first</button>
+    <p class="muted dr-small" style="margin:0">A confirmation SMS goes out. Notes that mention symptoms go to a nurse.</p>
+  </form>
+</template>
+
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+
 <script>
 {
+  const PATIENTS = {{ patients|tojson }};
+  const drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; document.body.classList.remove('noscroll'); };
+  const show = t => {
+    drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true));
+    drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    drawer.querySelectorAll('form.confirm').forEach(f => f.addEventListener('submit', e => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
+  };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+
+  document.querySelectorAll('[data-appt]').forEach(b => b.addEventListener('click', () => show(document.getElementById('t-appt-' + b.dataset.appt))));
+
+  // quick book: search patients, pick one, book the exact slot
+  document.querySelectorAll('[data-slot]').forEach(b => b.addEventListener('click', () => {
+    show(document.getElementById('t-slot'));
+    drawer.querySelector('.slot-label').textContent = b.dataset.slotlabel;
+    const f = drawer.querySelector('.slot-form'); f.action = '/slots/' + b.dataset.slot + '/book';
+    const q = f.querySelector('.pfind'), list = f.querySelector('.pick-list'), go = f.querySelector('button.go');
+    const render = () => {
+      const s = q.value.trim().toLowerCase();
+      const hits = PATIENTS.filter(p => !s || (p.name + ' ' + p.mrn + ' ' + p.phone).toLowerCase().includes(s)).slice(0, 6);
+      list.innerHTML = hits.map(p => `<button type="button" class="pick" data-id="${p.id}" data-name="${esc(p.name)}"><span>${esc(p.name)}</span><span class="mono muted">${esc(p.mrn)}</span></button>`).join('')
+        || '<div class="muted dr-small" style="padding:8px 0">No patient found</div>';
+      list.querySelectorAll('.pick').forEach(x => x.addEventListener('click', () => {
+        list.querySelectorAll('.pick').forEach(y => y.classList.toggle('on', y === x));
+        f.patient_id.value = x.dataset.id; go.disabled = false; go.textContent = 'Book ' + x.dataset.name;
+      }));
+    };
+    q.addEventListener('input', render); render(); q.focus();
+  }));
+
+  // filters
+  let status = 'all', doc = 'all';
+  const apply = () => {
+    const q = document.getElementById('aq').value.trim().toLowerCase();
+    document.querySelectorAll('.doc').forEach(card => {
+      const showCard = doc === 'all' || card.dataset.doc === doc;
+      card.hidden = !showCard;
+      let n = 0;
+      card.querySelectorAll('.tl-row').forEach(r => {
+        const k = r.dataset.kind;
+        const okS = status === 'all' || (status === 'late' ? r.dataset.late === '1' : status === 'missed' ? r.dataset.missed === '1' : status === 'seen' ? (k === 'seen' || k === 'noshow') : k === status);
+        const okQ = !q || r.dataset.q.includes(q);
+        r.hidden = !(okS && okQ); n += !r.hidden;
+      });
+      const em = card.querySelector('.doc-empty'); if (em) em.hidden = n > 0 || !card.querySelector('.tl-row');
+    });
+  };
+  document.querySelectorAll('[data-status]').forEach(b => b.addEventListener('click', () => {
+    status = b.dataset.status;
+    document.querySelectorAll('.bed-filters [data-status]').forEach(x => x.classList.toggle('on', x.dataset.status === status));
+    apply();
+  }));
+  document.querySelectorAll('[data-doc]').forEach(b => b.matches('button') && b.addEventListener('click', () => {
+    doc = b.dataset.doc;
+    document.querySelectorAll('.doc-filter button').forEach(x => x.classList.toggle('on', x === b));
+    apply();
+  }));
+  document.getElementById('aq').addEventListener('input', apply);
+
+  // side booking form: type to narrow the patient list
+  const pf = document.getElementById('pf'), ps = document.getElementById('patient');
+  pf.addEventListener('input', () => {
+    const s = pf.value.trim().toLowerCase(); let first = null;
+    [...ps.options].forEach(o => { const ok = !s || o.text.toLowerCase().includes(s); o.hidden = !ok; if (ok && !first) first = o; });
+    if (first) ps.value = first.value;
+  });
+
+  // clinic suggestion from the reason
   const btn = document.getElementById('suggest'), why = document.getElementById('why');
   btn.addEventListener('click', async () => {
     const reason = document.getElementById('note').value.trim();
@@ -126,6 +295,9 @@
     } catch (e) { why.textContent = 'Could not get a suggestion, pick the clinic yourself'; }
     finally { btn.disabled = false; }
   });
+
+  const nowRow = document.querySelector('.tl-row.now');
+  if (nowRow && {{ 'true' if is_today else 'false' }} && window.innerWidth > 760) nowRow.closest('.tl').scrollTop = nowRow.offsetTop - 120;
 }
 </script>
 {% endblock %}

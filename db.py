@@ -300,6 +300,24 @@ def ensure_beds(con):
                 "UPDATE beds SET status_since=strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE id=NEW.id; END")
 
 
+def ensure_appointments(con, demo=False):
+    """When each visit last changed status, so the waiting room can show how long people have waited."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(appointments)")}
+    if "status_at" not in have:
+        con.execute("ALTER TABLE appointments ADD COLUMN status_at TEXT")
+        con.execute("UPDATE appointments SET status_at=start")
+    con.execute("CREATE TRIGGER IF NOT EXISTS appt_status_at AFTER UPDATE OF status ON appointments "
+                "WHEN OLD.status IS NOT NEW.status BEGIN "
+                "UPDATE appointments SET status_at=strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE id=NEW.id; END")
+    if demo:  # a few people already in the waiting room
+        con.execute("UPDATE appointments SET status_at=? WHERE status='checked in'", (iso(now() - timedelta(minutes=41)),))
+        rows = con.execute("SELECT id FROM appointments WHERE date(start)=? AND status='booked' ORDER BY start LIMIT 4",
+                           (date.today().isoformat(),)).fetchall()
+        for r, mins in zip(rows, (34, 18, 9, 3)):
+            con.execute("UPDATE appointments SET status='checked in' WHERE id=?", (r["id"],))
+            con.execute("UPDATE appointments SET status_at=? WHERE id=?", (iso(now() - timedelta(minutes=mins)), r["id"]))
+
+
 def ensure_stock_moves(con):
     """Every change to on_hand is recorded by a trigger, so usage rates and history need no extra code at each call site."""
     con.execute("CREATE TABLE IF NOT EXISTS stock_moves (id INTEGER PRIMARY KEY, item_id INTEGER, delta INTEGER, balance INTEGER, ts TEXT)")
@@ -526,6 +544,7 @@ def seed(con, rng=None):
     # inventory: the full product and service catalogue, then what patients have already used
     ensure_catalog(con)
     ensure_stock_moves(con)
+    ensure_appointments(con, demo=True)
     ensure_packages(con)
     seed_usage(con, rng)
 
@@ -556,6 +575,7 @@ def init(reset=False):
         ensure_packages(con)
         ensure_beds(con)
         ensure_stock_moves(con)
+        ensure_appointments(con)
         con.commit()
     con.close()
 
