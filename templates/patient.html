@@ -111,6 +111,45 @@
       {% if journey|length > 16 %}<div class="muted" style="padding:0 20px 16px;font-size:12px">{{ journey|length - 16 }} earlier touchpoints not shown</div>{% endif %}
     </section>
 
+    {# ---------- 5a. Medicines, saline, consumables and services given #}
+    <section class="card" id="items">
+      <div class="card-head">
+        <h2>Medicines and supplies</h2>
+        <span class="mono muted">{{ pending|length }} not billed yet</span>
+      </div>
+      <form class="issue" method="post" action="{{ url_for('issue_item', pid=p.id) }}">
+        <select name="item_id" aria-label="Product or service" required>
+          <option value="">Choose a medicine, saline, consumable or test</option>
+          {% for cat, label in [('Medicine','Medicines'), ('IV fluid','IV fluids and saline'), ('Consumable','Consumables'), ('Test','Tests'), ('Procedure','Procedures')] %}
+          <optgroup label="{{ label }}">
+            {% for it in catalog if it.category == cat %}
+            <option value="{{ it.id }}" {{ 'disabled' if it.on_hand is not none and it.on_hand < 1 }}>{{ it.item }} · {{ it.price|money }}/{{ it.unit }}{% if it.on_hand is not none %} · {{ it.on_hand }} in stock{% endif %}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+        <input type="number" name="qty" min="1" max="500" value="1" aria-label="Quantity">
+        <button class="btn go">Add to bill</button>
+      </form>
+      {% if pending %}
+      <table class="lines pending">
+        <tr><th>Given</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th></th></tr>
+        {% for i in pending %}
+        <tr>
+          <td><div>{{ i.name }}</div><div class="mono muted">{{ i.category }} · {{ i.issued_at|dt('%d %b %H:%M') }} · {{ ui.agent_name(i.issued_by) }}</div></td>
+          <td class="num mono">{{ i.qty }} {{ i.unit }}</td><td class="num mono">{{ i.price|money }}</td><td class="num mono">{{ (i.qty * i.price)|money }}</td>
+          <td class="num"><form method="post" action="{{ url_for('remove_item', iid=i.id) }}"><button class="btn small quiet" title="Remove and return to stock" aria-label="Remove {{ i.name }}">{{ ui.icon('x') }}</button></form></td>
+        </tr>
+        {% endfor %}
+      </table>
+      <div class="pending-foot">
+        <span>Not billed yet: <b class="mono">{{ pending_total|money }}</b></span>
+        {% if on_stay %}<span class="muted">Goes on the stay bill at discharge</span>
+        {% else %}<form method="post" action="{{ url_for('bill_items', pid=p.id) }}"><button class="btn small">Bill these now</button></form>{% endif %}
+      </div>
+      {% else %}<div class="empty" style="padding:16px 20px">Nothing waiting to be billed. Items you add here go on the next bill.</div>{% endif %}
+    </section>
+
     {# ---------- 5. Bills #}
     <section class="card" id="bills">
       <div class="card-head"><h2>Bills and breakdown</h2><span class="mono muted">{{ bills|length }}</span></div>
@@ -132,8 +171,11 @@
         </div>
         <table class="lines">
           <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
-          {% for l in b.lines %}
+          {% for g in b.groups %}
+          <tr class="grp"><td colspan="3">{{ g.name }}</td><td class="num mono">{{ g.subtotal|money }}</td></tr>
+          {% for l in g.lines %}
           <tr><td><div>{{ l.description }}</div><div class="mono muted">{{ l.code }}</div></td><td class="num mono">{{ l.qty }}</td><td class="num mono">{{ l.amount|money }}</td><td class="num mono">{{ l.line_total|money }}</td></tr>
+          {% endfor %}
           {% endfor %}
         </table>
         <dl class="sum">

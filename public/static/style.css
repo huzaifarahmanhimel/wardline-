@@ -572,3 +572,16 @@ a.next-card:hover { background: var(--raised); }
   .journey li { grid-template-columns: 20px 1fr; }
   .journey time { grid-column: 2; padding: 0; }
 }
+
+/* ---------- medicines and supplies on a patient */
+.issue { display: flex; gap: 8px; padding: 16px 20px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.issue select { flex: 1 1 320px; }
+.issue input { width: 90px; }
+.lines tr.grp td { background: var(--raised); font-size: 12px; color: var(--text-2); padding-top: 6px; padding-bottom: 6px; }
+.lines.pending { margin: 16px 20px 0; width: calc(100% - 40px); }
+.pending-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px 16px; font-size: 13px; }
+.pending-foot b { font-weight: 500; }
+@media (max-width: 760px) {
+  .issue select, .issue input, .issue .btn { flex: 1 1 100%; width: 100%; }
+  .lines.pending { margin: 12px; width: calc(100% - 24px); }
+}

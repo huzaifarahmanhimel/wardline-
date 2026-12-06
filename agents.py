@@ -245,7 +245,32 @@ class BillingAgent:
     summary = "Compiles charges, checks coverage and submits claims"
     ai_role = "Writes a plain-language note explaining why a bill was held and what to do next"
 
-    def _claim(self, con, patient, lines, source, source_id):
+    PREFIX = {"Medicine": "MED", "IV fluid": "IVF", "Consumable": "CON", "Test": "LAB", "Procedure": "PRO"}
+    GROUP = {"Medicine": "Medicines", "IV fluid": "IV fluids and saline", "Consumable": "Consumables",
+             "Test": "Tests and investigations", "Procedure": "Procedures"}
+
+    def _items(self, con, patient_id, admission_id=None):
+        """Unbilled medicines, fluids, consumables and services issued to the patient."""
+        if admission_id:
+            rows = con.execute("SELECT * FROM patient_items WHERE patient_id=? AND claim_id IS NULL AND admission_id=? ORDER BY id",
+                               (patient_id, admission_id)).fetchall()
+        else:
+            rows = con.execute("SELECT * FROM patient_items WHERE patient_id=? AND claim_id IS NULL AND admission_id IS NULL ORDER BY id",
+                               (patient_id,)).fetchall()
+        merged = {}
+        for r in rows:  # one bill line per product, quantities added up
+            k = (r["item_id"], r["price"])
+            if k in merged:
+                merged[k]["qty"] += r["qty"]
+                merged[k]["ids"].append(r["id"])
+            else:
+                merged[k] = {"code": f"{self.PREFIX.get(r['category'], 'ITM')}-{r['item_id']:03d}", "desc": f"{r['name']} ({r['unit']})" if r["unit"] in ("bag", "vial", "ampoule", "bottle", "nebule", "hour") else r["name"],
+                             "qty": r["qty"], "amount": r["price"], "cat": self.GROUP.get(r["category"], "Other"), "ids": [r["id"]]}
+        order = list(self.GROUP.values())
+        lines = sorted(merged.values(), key=lambda m: (order.index(m["cat"]) if m["cat"] in order else 99, m["desc"]))
+        return [(m["code"], m["desc"], m["qty"], m["amount"], m["cat"]) for m in lines], [i for m in lines for i in m["ids"]]
+
+    def _claim(self, con, patient, lines, source, source_id, item_ids=()):
         total = sum(l[3] * l[2] for l in lines)
         cov = patient["coverage_status"]
         if cov == "expired":
@@ -263,9 +288,11 @@ class BillingAgent:
         cur = write(con, self.key, "INSERT INTO claims (patient_id, payer, total, payer_share, patient_share, status, created_at) "
                                    "VALUES (?,?,?,?,?,?,?)",
                     (patient["id"], patient["payer"], total, payer_share, total - payer_share, status, iso(now())))
-        for code, desc, qty, amount in lines:
-            write(con, self.key, "INSERT INTO charges (patient_id, source, source_id, code, description, qty, amount, claim_id) "
-                                 "VALUES (?,?,?,?,?,?,?,?)", (patient["id"], source, source_id, code, desc, qty, amount, cur.lastrowid))
+        for code, desc, qty, amount, cat in lines:
+            write(con, self.key, "INSERT INTO charges (patient_id, source, source_id, code, description, qty, amount, claim_id, category) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?)", (patient["id"], source, source_id, code, desc, qty, amount, cur.lastrowid, cat))
+        for i in item_ids:
+            write(con, self.key, "UPDATE patient_items SET claim_id=? WHERE id=?", (cur.lastrowid, i))
         log(con, self.key, status, "claims", cur.lastrowid, f"{patient['name']}: {money(total)}")
         return cur.lastrowid
 
@@ -279,10 +306,11 @@ class BillingAgent:
                 p["coverage_status"] = "none"
             w = con.execute("SELECT * FROM wards WHERE id=?", (a["ward_id"],)).fetchone()
             nights = max(1, (datetime.fromisoformat(a["discharged_at"]).date() - datetime.fromisoformat(a["admitted_at"]).date()).days)
-            lines = [(f"BED-{w['code']}", f"{w['name']} bed day", nights, w["day_rate"]),
-                     ("NUR-STD", "Nursing care", nights, 1200),
-                     ("ADM-FEE", "Admission and records", 1, 800)]
-            if self._claim(con, p, lines, "admission", a["id"]):
+            lines = [(f"BED-{w['code']}", f"{w['name']} bed day", nights, w["day_rate"], "Room and nursing"),
+                     ("NUR-STD", "Nursing care", nights, 1200, "Room and nursing"),
+                     ("ADM-FEE", "Admission and records", 1, 800, "Admission and records")]
+            extra, ids = self._items(con, p["id"], a["id"])
+            if self._claim(con, p, lines + extra, "admission", a["id"], ids):
                 write(con, self.key, "UPDATE admissions SET billed=1 WHERE id=?", (a["id"],))
                 done += 1
         appts = con.execute("SELECT a.*, pr.clinic FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
@@ -291,10 +319,22 @@ class BillingAgent:
             p = dict(con.execute("SELECT * FROM patients WHERE id=?", (a["patient_id"],)).fetchone())
             if force_self_pay == ("appointment", a["id"]):
                 p["coverage_status"] = "none"
-            if self._claim(con, p, [("OPD-CON", f"{a['clinic']} consultation", 1, 1000)], "appointment", a["id"]):
+            extra, ids = self._items(con, p["id"])
+            if self._claim(con, p, [("OPD-CON", f"{a['clinic']} consultation", 1, 1000, "Consultation")] + extra,
+                           "appointment", a["id"], ids):
                 write(con, self.key, "UPDATE appointments SET status='billed' WHERE id=?", (a["id"],))
                 done += 1
         return f"{done} bills created from {len(adms)} discharges and {len(appts)} visits"
+
+    def bill_items_now(self, con, patient_id, actor="staff"):
+        """A pharmacy bill for outpatient items that are not part of a stay or a visit bill yet."""
+        p = dict(con.execute("SELECT * FROM patients WHERE id=?", (patient_id,)).fetchone())
+        if p["coverage_status"] == "expired":
+            p["coverage_status"] = "none"  # counter sale: the patient pays, the expired policy is flagged on the profile
+        lines, ids = self._items(con, patient_id)
+        if not lines:
+            return None
+        return self._claim(con, p, lines, "pharmacy", patient_id, ids)
 
 
 # ------------------------------------------------------------------ communications

@@ -18,7 +18,7 @@
       {% set low = i.on_hand < i.reorder_level %}
       {% set cap = [i.reorder_level * 2, i.on_hand]|max %}
       <tr>
-        <td><div>{{ i.item }}</div><div class="muted" style="font-size:12px">{{ i.unit }} · {{ i.supplier }}{% if i.controlled %} · controlled{% endif %}</div></td>
+        <td><div>{{ i.item }}</div><div class="muted" style="font-size:12px">{{ i.unit }} · {{ i.supplier }}{% if i.price %} · patient price {{ i.price|money }}{% else %} · ward stock, not billed{% endif %}{% if i.controlled %} · controlled{% endif %}</div></td>
         <td class="secondary">{{ i.category }}</td>
         <td class="num mono" {% if low %}style="color:var(--neg)"{% endif %}>{{ '{:,}'.format(i.on_hand) }}</td>
         <td>

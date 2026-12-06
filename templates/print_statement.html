@@ -25,7 +25,8 @@
 <h2>CL-{{ '%04d'|format(b.c.id) }} · {{ b.source.kind if b.source else 'Service' }}{% if b.source %} · {% if b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</h2>
 <table>
   <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
-  {% for l in b.lines %}<tr><td>{{ l.description }} <span class="code mono">{{ l.code }}</span></td><td class="num">{{ l.qty }}</td><td class="num">{{ l.amount|money }}</td><td class="num">{{ l.line_total|money }}</td></tr>{% endfor %}
+  {% for g in b.groups %}<tr class="grp"><td colspan="3"><strong>{{ g.name }}</strong></td><td class="num"><strong>{{ g.subtotal|money }}</strong></td></tr>
+  {% for l in g.lines %}<tr><td>{{ l.description }} <span class="code mono">{{ l.code }}</span></td><td class="num">{{ l.qty }}</td><td class="num">{{ l.amount|money }}</td><td class="num">{{ l.line_total|money }}</td></tr>{% endfor %}{% endfor %}
   <tr><td colspan="3" style="text-align:right;color:#525252">Insurer {{ b.c.payer_share|money }} · patient {{ b.c.patient_share|money }} · paid {{ b.paid|money }}</td><td class="num"><strong>{{ b.balance|money }}</strong></td></tr>
 </table>
 {% endfor %}

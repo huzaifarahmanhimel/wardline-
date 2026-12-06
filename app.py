@@ -358,7 +358,7 @@ def staffing():
 @app.route("/supplies")
 def supplies():
     con = db.connect()
-    items = con.execute("SELECT * FROM inventory ORDER BY CAST(on_hand AS REAL)/reorder_level, item").fetchall()
+    items = con.execute("SELECT * FROM inventory WHERE on_hand IS NOT NULL ORDER BY CAST(on_hand AS REAL)/reorder_level, item").fetchall()
     pos = con.execute("SELECT po.*, i.item, i.supplier FROM purchase_orders po JOIN inventory i ON i.id=po.item_id "
                       "ORDER BY po.id DESC LIMIT 20").fetchall()
     con.close()
@@ -450,14 +450,22 @@ def bill_detail(con, cid):
     if not c:
         return None
     p = con.execute("SELECT * FROM patients WHERE id=?", (c["patient_id"],)).fetchone()
-    lines = [dict(r, line_total=r["qty"] * r["amount"]) for r in
+    lines = [dict(r, line_total=r["qty"] * r["amount"], category=r["category"] or "Charges") for r in
              con.execute("SELECT * FROM charges WHERE claim_id=? ORDER BY id", (cid,))]
+    groups = []
+    for l in lines:
+        if not groups or groups[-1]["name"] != l["category"]:
+            groups.append({"name": l["category"], "lines": [], "subtotal": 0})
+        groups[-1]["lines"].append(l)
+        groups[-1]["subtotal"] += l["line_total"]
     pays = con.execute("SELECT * FROM payments WHERE claim_id=? ORDER BY id", (cid,)).fetchall()
     paid = sum(x["amount"] for x in pays)
     source = None
     if lines:
         first = lines[0]
-        if first["source"] == "admission":
+        if first["source"] == "pharmacy":
+            source = {"kind": "Pharmacy and services", "start": c["created_at"]}
+        elif first["source"] == "admission":
             source = con.execute("SELECT a.*, b.label bed, w.name ward FROM admissions a JOIN beds b ON b.id=a.bed_id "
                                  "JOIN wards w ON w.id=b.ward_id WHERE a.id=?", (first["source_id"],)).fetchone()
             source = dict(source, kind="Inpatient stay") if source else None
@@ -466,7 +474,7 @@ def bill_detail(con, cid):
                                  "JOIN providers pr ON pr.id=a.provider_id WHERE a.id=?", (first["source_id"],)).fetchone()
             source = dict(source, kind="Outpatient visit") if source else None
     balance = max(0, c["patient_share"] - paid)
-    return {"c": c, "p": p, "lines": lines, "pays": pays, "paid": paid, "balance": balance, "source": source,
+    return {"c": c, "p": p, "lines": lines, "groups": groups, "pays": pays, "paid": paid, "balance": balance, "source": source,
             "pct": round(c["payer_share"] / c["total"] * 100) if c["total"] else 0,
             "state": "Paid" if balance == 0 and c["patient_share"] > 0 else ("Part paid" if paid else "Unpaid")}
 
@@ -597,11 +605,12 @@ def spend_breakdown(bills):
     groups = {}
     for b in bills:
         for l in b["lines"]:
-            key = ("Bed days" if l["code"].startswith("BED") else "Nursing" if l["code"].startswith("NUR")
-                   else "Consultations" if l["code"].startswith("OPD") else "Admin and records")
-            groups[key] = groups.get(key, 0) + l["line_total"]
+            groups[l["category"]] = groups.get(l["category"], 0) + l["line_total"]
     total = sum(groups.values()) or 1
-    return [{"name": k, "amount": v, "pct": round(v / total * 100, 1)} for k, v in sorted(groups.items(), key=lambda x: -x[1])]
+    top = sorted(groups.items(), key=lambda x: -x[1])
+    if len(top) > 5:  # keep the bar readable: top four, the rest together
+        top = top[:4] + [("Other", sum(v for _, v in top[4:]))]
+    return [{"name": k, "amount": v, "pct": round(v / total * 100, 1)} for k, v in top]
 
 
 def qr_svg(url):
@@ -628,7 +637,11 @@ def patient(pid):
     totals = {"billed": sum(b["c"]["total"] for b in bills), "insurer": sum(b["c"]["payer_share"] for b in bills),
               "paid": sum(b["paid"] for b in bills), "balance": sum(b["balance"] for b in bills)}
     status = patient_status(con, p)
-    ctx = dict(p=p, age=age(p["dob"]), stay=stay, bills=bills, pays=pays, msgs=msgs, totals=totals, methods=PAY_METHODS,
+    pending = con.execute("SELECT * FROM patient_items WHERE patient_id=? AND claim_id IS NULL ORDER BY id DESC", (pid,)).fetchall()
+    catalog = con.execute("SELECT * FROM inventory WHERE price IS NOT NULL ORDER BY CASE category WHEN 'Medicine' THEN 0 "
+                          "WHEN 'IV fluid' THEN 1 WHEN 'Consumable' THEN 2 WHEN 'Test' THEN 3 ELSE 4 END, item").fetchall()
+    ctx = dict(pending=pending, catalog=catalog, pending_total=sum(i["qty"] * i["price"] for i in pending),
+               on_stay=bool(stay and stay["status"] == "admitted"), p=p, age=age(p["dob"]), stay=stay, bills=bills, pays=pays, msgs=msgs, totals=totals, methods=PAY_METHODS,
                status=status, journey=journey(con, p, bills, pays), actions=next_actions(con, p, totals, status, stay),
                rel=reliability(con, pid), spend=spend_breakdown(bills), cover=cover_days(p),
                qr=qr_svg(url_for("patient", pid=pid, _external=True)),
@@ -672,6 +685,61 @@ def patient_card(pid):
         return redirect(url_for("patients"))
     return render_template("print_card.html", p=p, age=age(p["dob"]), hospital=HOSPITAL,
                            qr=qr_svg(url_for("patient", pid=pid, _external=True)))
+
+
+@app.post("/patients/<int:pid>/issue")
+def issue_item(pid):
+    """Staff record a medicine, fluid, consumable or service given to the patient. Billing prices it."""
+    con = db.connect()
+    it = con.execute("SELECT * FROM inventory WHERE id=? AND price IS NOT NULL", (request.form.get("item_id", type=int),)).fetchone()
+    qty = request.form.get("qty", type=int) or 0
+    if not it or qty < 1 or qty > 500:
+        con.close()
+        flash("Pick an item and a quantity between 1 and 500")
+        return redirect(url_for("patient", pid=pid) + "#items")
+    if it["on_hand"] is not None and qty > it["on_hand"]:
+        con.close()
+        flash(f"Only {it['on_hand']} {it['unit']} of {it['item']} in stock")
+        return redirect(url_for("patient", pid=pid) + "#items")
+    stay = con.execute("SELECT a.id FROM admissions a WHERE a.patient_id=? AND a.status='admitted'", (pid,)).fetchone()
+    if it["on_hand"] is not None:
+        db.write(con, actor(), "UPDATE inventory SET on_hand=on_hand-? WHERE id=?", (qty, it["id"]))
+    db.write(con, actor(), "INSERT INTO patient_items (patient_id, item_id, name, category, unit, qty, price, admission_id, issued_by, issued_at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?)",
+             (pid, it["id"], it["item"], it["category"], it["unit"], qty, it["price"], stay["id"] if stay else None, actor(), iso(now())))
+    name = con.execute("SELECT name FROM patients WHERE id=?", (pid,)).fetchone()["name"]
+    db.log(con, actor(), "issued", "patient_items", pid, f"{qty} {it['unit']} {it['item']} to {name} ({money(qty * it['price'])})")
+    con.commit()
+    con.close()
+    flash(f"Added {qty} × {it['item']} ({money(qty * it['price'])}) to the patient's account")
+    return redirect(url_for("patient", pid=pid) + "#items")
+
+
+@app.post("/patient-items/<int:iid>/remove")
+def remove_item(iid):
+    """Undo a wrong entry before it is billed: the stock goes back."""
+    con = db.connect()
+    r = con.execute("SELECT * FROM patient_items WHERE id=? AND claim_id IS NULL", (iid,)).fetchone()
+    if r:
+        it = con.execute("SELECT on_hand FROM inventory WHERE id=?", (r["item_id"],)).fetchone()
+        if it and it["on_hand"] is not None:
+            db.write(con, actor(), "UPDATE inventory SET on_hand=on_hand+? WHERE id=?", (r["qty"], r["item_id"]))
+        db.write(con, actor(), "DELETE FROM patient_items WHERE id=?", (iid,))
+        db.log(con, actor(), "removed item", "patient_items", r["patient_id"], f"{r['qty']} {r['unit']} {r['name']} returned to stock")
+        con.commit()
+        flash(f"Removed {r['name']}, stock returned")
+    con.close()
+    return redirect((url_for("patient", pid=r["patient_id"]) if r else url_for("patients")) + "#items")
+
+
+@app.post("/patients/<int:pid>/bill-items")
+def bill_items(pid):
+    con = db.connect()
+    cid = AGENTS["billing"].bill_items_now(con, pid)
+    con.commit()
+    con.close()
+    flash("Pharmacy bill created" if cid else "Nothing to bill")
+    return redirect(url_for("patient", pid=pid) + "#bills")
 
 
 @app.post("/bills/<int:cid>/pay")

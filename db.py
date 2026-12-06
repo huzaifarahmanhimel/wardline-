@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS claims (
     id INTEGER PRIMARY KEY, patient_id INTEGER, payer TEXT, total INTEGER,
     payer_share INTEGER, patient_share INTEGER, status TEXT, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS patient_items (
+    id INTEGER PRIMARY KEY, patient_id INTEGER, item_id INTEGER, name TEXT, category TEXT, unit TEXT, qty INTEGER,
+    price INTEGER, admission_id INTEGER, issued_by TEXT, issued_at TEXT, claim_id INTEGER
+);
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY, claim_id INTEGER, patient_id INTEGER, amount INTEGER, method TEXT,
     reference TEXT, received_by TEXT, created_at TEXT
@@ -94,7 +98,7 @@ PERMISSIONS = {
     "beds": {"beds", "bed_requests", "admissions", "exceptions", "audit_log"},
     "staffing": {"shifts", "exceptions", "audit_log"},
     "inventory": {"purchase_orders", "exceptions", "audit_log"},
-    "billing": {"charges", "claims", "admissions", "appointments", "exceptions", "audit_log"},
+    "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "exceptions", "audit_log"},
     "comms": {"messages", "exceptions", "audit_log"},
     "staff": None,  # humans: unrestricted on admin tables
 }
@@ -164,6 +168,133 @@ FIRST = ["Nusrat", "Tanvir", "Farzana", "Rakib", "Sadia", "Imran", "Mehjabin", "
 LAST = ["Rahman", "Hossain", "Akter", "Islam", "Chowdhury", "Ahmed", "Karim", "Sultana", "Haque", "Sarker",
         "Begum", "Uddin", "Mia", "Khan", "Das", "Roy", "Siddique", "Alam"]
 PAYERS = ["Green Delta Health", "MetLife Bangladesh", "Pragati Life", "Self-pay"]
+
+
+
+# Product and service catalogue, priced in taka per issue unit.
+# (name, category, unit, on_hand, reorder_level, reorder_qty, unit_cost, patient_price, controlled, supplier)
+# on_hand None = a service (test or procedure) that is billed but not stocked. patient_price None = ward stock, not billed.
+CATALOG = [
+    # medicines
+    ("Paracetamol 500 mg tablet", "Medicine", "tablet", 2400, 800, 3000, 1, 2, 0, "Beximco Pharma"),
+    ("Paracetamol 1 g IV infusion", "Medicine", "bottle", 120, 60, 200, 120, 165, 0, "Square Pharma"),
+    ("Omeprazole 20 mg capsule", "Medicine", "capsule", 1500, 500, 2000, 4, 6, 0, "Square Pharma"),
+    ("Esomeprazole 40 mg injection", "Medicine", "vial", 160, 80, 200, 90, 125, 0, "Incepta"),
+    ("Ceftriaxone 1 g injection", "Medicine", "vial", 140, 150, 300, 180, 240, 0, "Beximco Pharma"),
+    ("Metronidazole 500 mg IV infusion", "Medicine", "bottle", 180, 80, 240, 70, 95, 0, "Opsonin Pharma"),
+    ("Amoxicillin 500 mg capsule", "Medicine", "capsule", 900, 300, 1200, 6, 8, 0, "ACI"),
+    ("Azithromycin 500 mg tablet", "Medicine", "tablet", 400, 150, 500, 30, 40, 0, "Square Pharma"),
+    ("Ondansetron 8 mg injection", "Medicine", "ampoule", 260, 100, 300, 25, 35, 0, "Incepta"),
+    ("Ketorolac 30 mg injection", "Medicine", "ampoule", 220, 100, 300, 22, 30, 0, "Renata"),
+    ("Diclofenac 75 mg injection", "Medicine", "ampoule", 300, 100, 300, 12, 18, 0, "Healthcare Pharma"),
+    ("Hydrocortisone 100 mg injection", "Medicine", "vial", 90, 40, 120, 75, 100, 0, "Popular Pharma"),
+    ("Insulin regular 10 ml vial", "Medicine", "vial", 35, 20, 60, 380, 480, 0, "Novo Nordisk BD"),
+    ("Salbutamol nebuliser solution", "Medicine", "nebule", 420, 150, 500, 18, 25, 0, "Square Pharma"),
+    ("Morphine 10 mg injection", "Medicine", "ampoule", 22, 30, 60, 95, 130, 1, "Essential Drugs Co"),
+    ("Tetanus toxoid vaccine", "Medicine", "dose", 80, 30, 100, 45, 60, 0, "Incepta Vaccine"),
+    ("Oral rehydration salt sachet", "Medicine", "sachet", 1200, 400, 1500, 5, 6, 0, "SMC"),
+    # IV fluids and saline
+    ("Normal saline 0.9% 500 ml", "IV fluid", "bag", 380, 200, 500, 85, 110, 0, "Opsonin Pharma"),
+    ("Normal saline 0.9% 1000 ml", "IV fluid", "bag", 260, 150, 400, 110, 145, 0, "Opsonin Pharma"),
+    ("Dextrose 5% 500 ml", "IV fluid", "bag", 210, 120, 300, 80, 105, 0, "Libra Infusions"),
+    ("Dextrose saline (DNS) 500 ml", "IV fluid", "bag", 240, 120, 300, 85, 110, 0, "Libra Infusions"),
+    ("Hartmann's solution 500 ml", "IV fluid", "bag", 190, 100, 300, 95, 125, 0, "Beximco Infusions"),
+    ("Cholera saline 1000 ml", "IV fluid", "bag", 140, 80, 200, 120, 160, 0, "Orion Infusion"),
+    ("Paediatric saline 0.45% 500 ml", "IV fluid", "bag", 110, 60, 150, 90, 120, 0, "Orion Infusion"),
+    ("Dextrose 25% 25 ml ampoule", "IV fluid", "ampoule", 200, 80, 200, 20, 28, 0, "Opsonin Pharma"),
+    # consumables
+    ("IV cannula 18G", "Consumable", "piece", 140, 80, 300, 45, 60, 0, "MedSupply BD"),
+    ("IV cannula 20G", "Consumable", "piece", 160, 120, 400, 45, 60, 0, "MedSupply BD"),
+    ("IV cannula 22G (paediatric)", "Consumable", "piece", 90, 60, 200, 48, 65, 0, "MedSupply BD"),
+    ("IV infusion set", "Consumable", "piece", 300, 150, 500, 25, 35, 0, "MedSupply BD"),
+    ("Syringe 3 ml", "Consumable", "piece", 900, 300, 1000, 5, 7, 0, "MedSupply BD"),
+    ("Syringe 5 ml", "Consumable", "piece", 850, 300, 1000, 6, 8, 0, "MedSupply BD"),
+    ("Syringe 10 ml", "Consumable", "piece", 500, 200, 800, 8, 11, 0, "MedSupply BD"),
+    ("Foley urinary catheter 16Fr", "Consumable", "piece", 60, 30, 100, 90, 120, 0, "MedSupply BD"),
+    ("Urine collection bag", "Consumable", "piece", 80, 40, 120, 40, 55, 0, "MedSupply BD"),
+    ("Gauze swabs (pack of 10)", "Consumable", "pack", 300, 120, 400, 25, 35, 0, "MedSupply BD"),
+    ("Micropore tape", "Consumable", "roll", 120, 50, 150, 60, 80, 0, "3M Bangladesh"),
+    ("Oxygen face mask", "Consumable", "piece", 70, 30, 100, 110, 150, 0, "MedSupply BD"),
+    ("Nebuliser mask kit", "Consumable", "piece", 60, 30, 100, 120, 160, 0, "MedSupply BD"),
+    ("Sterile surgical gloves (pair)", "Consumable", "pair", 600, 200, 800, 12, 18, 0, "MedSupply BD"),
+    # tests and procedures (not stocked)
+    ("Complete blood count (CBC)", "Test", "test", None, None, None, None, 400, 0, None),
+    ("Random blood sugar", "Test", "test", None, None, None, None, 150, 0, None),
+    ("Serum electrolytes", "Test", "test", None, None, None, None, 900, 0, None),
+    ("Dengue NS1 antigen", "Test", "test", None, None, None, None, 500, 0, None),
+    ("Chest X-ray", "Test", "film", None, None, None, None, 600, 0, None),
+    ("ECG", "Test", "test", None, None, None, None, 300, 0, None),
+    ("Ultrasound, whole abdomen", "Test", "scan", None, None, None, None, 1500, 0, None),
+    ("Oxygen therapy", "Procedure", "hour", None, None, None, None, 120, 0, None),
+    ("Nebulisation session", "Procedure", "session", None, None, None, None, 100, 0, None),
+    ("Wound dressing", "Procedure", "dressing", None, None, None, None, 200, 0, None),
+    # ward stock, used but not charged to patients
+    ("Nitrile gloves, M", "PPE", "box of 100", 34, 40, 120, 650, None, 0, "MedSupply BD"),
+    ("Surgical masks", "PPE", "box of 50", 210, 80, 200, 300, None, 0, "MedSupply BD"),
+    ("N95 respirators", "PPE", "box of 20", 18, 25, 60, 2400, None, 0, "SafeAir Ltd"),
+    ("Isolation gowns", "PPE", "pack of 10", 41, 30, 80, 900, None, 0, "MedSupply BD"),
+    ("Bed linen set", "Linen", "set", 96, 60, 80, 1100, None, 0, "Dhaka Textiles"),
+]
+
+# What each kind of stay typically uses, for demo data: (item name, min qty, max qty)
+USAGE = {
+    "A": [("Normal saline 0.9% 500 ml", 2, 6), ("IV cannula 20G", 1, 2), ("IV infusion set", 1, 3), ("Ceftriaxone 1 g injection", 2, 8),
+          ("Paracetamol 500 mg tablet", 6, 18), ("Omeprazole 20 mg capsule", 4, 10), ("Complete blood count (CBC)", 1, 2),
+          ("Dengue NS1 antigen", 0, 1), ("Dextrose saline (DNS) 500 ml", 0, 3), ("Syringe 5 ml", 2, 8)],
+    "B": [("Hartmann's solution 500 ml", 2, 5), ("IV cannula 18G", 1, 2), ("IV infusion set", 1, 3), ("Metronidazole 500 mg IV infusion", 2, 6),
+          ("Ketorolac 30 mg injection", 2, 6), ("Wound dressing", 1, 3), ("Gauze swabs (pack of 10)", 2, 5), ("Ultrasound, whole abdomen", 0, 1),
+          ("Foley urinary catheter 16Fr", 0, 1), ("Sterile surgical gloves (pair)", 2, 6)],
+    "C": [("Paediatric saline 0.45% 500 ml", 1, 4), ("IV cannula 22G (paediatric)", 1, 2), ("Oral rehydration salt sachet", 2, 8),
+          ("Salbutamol nebuliser solution", 0, 6), ("Nebulisation session", 0, 6), ("Paracetamol 500 mg tablet", 2, 8),
+          ("Random blood sugar", 0, 1), ("Syringe 3 ml", 2, 6)],
+    "D": [("Normal saline 0.9% 1000 ml", 2, 6), ("Oxygen therapy", 6, 36), ("ECG", 1, 3), ("Serum electrolytes", 1, 2),
+          ("Insulin regular 10 ml vial", 0, 1), ("Esomeprazole 40 mg injection", 2, 6), ("Hydrocortisone 100 mg injection", 0, 4),
+          ("Morphine 10 mg injection", 0, 3), ("Oxygen face mask", 1, 1), ("Syringe 10 ml", 3, 10), ("Chest X-ray", 0, 1)],
+    "OPD": [("ECG", 0, 1), ("Complete blood count (CBC)", 0, 1), ("Chest X-ray", 0, 1), ("Tetanus toxoid vaccine", 0, 1),
+            ("Wound dressing", 0, 1), ("Random blood sugar", 0, 1)],
+}
+
+
+def ensure_catalog(con):
+    """Add patient prices to older databases and upsert every catalogue item by name."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(inventory)")}
+    if "price" not in have:
+        con.execute("ALTER TABLE inventory ADD COLUMN price INTEGER")
+    have = {r[1] for r in con.execute("PRAGMA table_info(charges)")}
+    if "category" not in have:
+        con.execute("ALTER TABLE charges ADD COLUMN category TEXT")
+    for (name, cat, unit, on_hand, rl, rq, cost, price, ctrl, sup) in CATALOG:
+        row = con.execute("SELECT id FROM inventory WHERE item=?", (name,)).fetchone()
+        if row:
+            con.execute("UPDATE inventory SET category=?, unit=?, unit_cost=?, price=?, controlled=?, supplier=? WHERE id=?",
+                        (cat, unit, cost, price, ctrl, sup, row["id"]))
+        else:
+            con.execute("INSERT INTO inventory (item, category, unit, on_hand, reorder_level, reorder_qty, unit_cost, price, controlled, supplier) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)", (name, cat, unit, on_hand, rl, rq, cost, price, ctrl, sup))
+
+
+def seed_usage(con, rng):
+    """Demo: what admitted, discharged and today's outpatients have already been given."""
+    items = {r["item"]: r for r in con.execute("SELECT * FROM inventory WHERE price IS NOT NULL")}
+    stays = con.execute("SELECT a.*, w.code FROM admissions a JOIN beds b ON b.id=a.bed_id JOIN wards w ON w.id=b.ward_id").fetchall()
+    for a in stays:
+        start = datetime.fromisoformat(a["admitted_at"])
+        span = max(1, int(((datetime.fromisoformat(a["discharged_at"]) if a["discharged_at"] else now()) - start).total_seconds() // 3600))
+        for name, lo, hi in USAGE[a["code"]]:
+            q = rng.randint(lo, hi)
+            if q:
+                it = items[name]
+                con.execute("INSERT INTO patient_items (patient_id, item_id, name, category, unit, qty, price, admission_id, issued_by, issued_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?)", (a["patient_id"], it["id"], name, it["category"], it["unit"], q, it["price"],
+                                                             a["id"], "staff:Ward nurse", iso(start + timedelta(hours=rng.randint(0, span)))))
+    for ap in con.execute("SELECT * FROM appointments WHERE status='completed'").fetchall():
+        for name, lo, hi in rng.sample(USAGE["OPD"], 2):
+            q = rng.randint(lo, hi)
+            if q:
+                it = items[name]
+                con.execute("INSERT INTO patient_items (patient_id, item_id, name, category, unit, qty, price, issued_by, issued_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?)", (ap["patient_id"], it["id"], name, it["category"], it["unit"], q, it["price"],
+                                                           "staff:Front desk", ap["start"]))
 
 
 FEMALE = {"Nusrat", "Farzana", "Sadia", "Mehjabin", "Shirin", "Lamia", "Rumana", "Tasnim", "Afroza", "Rehana",
@@ -316,22 +447,9 @@ def seed(con, rng=None):
                 for d in rng.sample(range(7), rng.randint(1, 3)):
                     con.execute("INSERT INTO leave (staff_id, day) VALUES (?,?)", (cur.lastrowid, (today + timedelta(days=d)).isoformat()))
 
-    # inventory
-    items = [("Nitrile gloves, M", "PPE", "box of 100", 34, 40, 120, 650, 0, "MedSupply BD"),
-             ("Surgical masks", "PPE", "box of 50", 210, 80, 200, 300, 0, "MedSupply BD"),
-             ("N95 respirators", "PPE", "box of 20", 18, 25, 60, 2400, 0, "SafeAir Ltd"),
-             ("Isolation gowns", "PPE", "pack of 10", 41, 30, 80, 900, 0, "MedSupply BD"),
-             ("Paracetamol 500 mg", "Medication", "strip of 10", 920, 400, 1000, 12, 0, "Square Pharma"),
-             ("Ceftriaxone 1 g inj", "Medication", "vial", 140, 150, 300, 180, 0, "Beximco Pharma"),
-             ("Morphine 10 mg inj", "Medication", "ampoule", 22, 30, 60, 95, 1, "Essential Drugs Co"),
-             ("Normal saline 500 ml", "Medication", "bag", 380, 200, 500, 85, 0, "Opsonin Pharma"),
-             ("IV cannula 20G", "Consumables", "piece", 160, 120, 400, 45, 0, "MedSupply BD"),
-             ("Syringe 5 ml", "Consumables", "box of 100", 12, 15, 40, 700, 0, "MedSupply BD"),
-             ("Gauze swabs", "Consumables", "pack of 100", 64, 40, 100, 250, 0, "MedSupply BD"),
-             ("Bed linen set", "Linen", "set", 96, 60, 80, 1100, 0, "Dhaka Textiles")]
-    for it in items:
-        con.execute("INSERT INTO inventory (item, category, unit, on_hand, reorder_level, reorder_qty, unit_cost, controlled, supplier) "
-                    "VALUES (?,?,?,?,?,?,?,?,?)", it)
+    # inventory: the full product and service catalogue, then what patients have already used
+    ensure_catalog(con)
+    seed_usage(con, rng)
 
     # inbound patient messages waiting for the comms agent
     for p, body in [(40, "Can I move my appointment on Sunday to the afternoon?"),
@@ -356,6 +474,7 @@ def init(reset=False):
     else:
         con.executescript(SCHEMA)  # adds any tables introduced since this database was made
         ensure_patient_profile(con)
+        ensure_catalog(con)
         con.commit()
     con.close()
 

@@ -30,9 +30,13 @@
 
 <table>
   <tr><th style="width:40px">#</th><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
-  {% for l in b.lines %}
-  <tr><td class="mono">{{ loop.index }}</td><td>{{ l.description }}<div class="code mono">{{ l.code }}</div></td>
+  {% set n = namespace(i=0) %}
+  {% for g in b.groups %}
+  <tr class="grp"><td></td><td colspan="3"><strong>{{ g.name }}</strong></td><td class="num"><strong>{{ g.subtotal|money }}</strong></td></tr>
+  {% for l in g.lines %}{% set n.i = n.i + 1 %}
+  <tr><td class="mono">{{ n.i }}</td><td>{{ l.description }}<div class="code mono">{{ l.code }}</div></td>
       <td class="num">{{ l.qty }}</td><td class="num">{{ l.amount|money }}</td><td class="num">{{ l.line_total|money }}</td></tr>
+  {% endfor %}
   {% endfor %}
 </table>
 
