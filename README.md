@@ -50,6 +50,20 @@ AI is used in three places:
 
 Without a key, or when the free daily limit is hit, every agent falls back to its normal rules. Only message text, visit reasons and bill figures are sent to Groq, never names, record numbers or phone numbers. Use demo data while testing.
 
+## Voice assistant (Bangla, Banglish, English)
+
+Every page has a mic button in the bottom-right corner. Hold it and ask, for example
+"C ward e koyta bed khali?", "Waiting room e koyjon ache?", "Gloves koydin cholbe?",
+"Sadia Roy er bill koto?", "Open the beds page" or "Run the supplies agent".
+
+- Speech to text: Groq Whisper (`whisper-large-v3`, free tier), using the same `GROQ_API_KEY`.
+- The AI only decides which question was asked. Every number in the answer is read from the
+  database and placed into a fixed Bangla or English sentence, so it cannot invent figures.
+- Without a key, typed questions still work through keyword rules; recording needs the key.
+- Answers are read aloud with the browser's own voice. If the device has no Bangla voice, the
+  answer shows as text. Clinical questions are always refused.
+- Every voice question is written to the audit log.
+
 ## Files
 
 - `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write

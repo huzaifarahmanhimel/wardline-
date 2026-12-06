@@ -68,5 +68,34 @@
     </div>
   </main>
 </div>
+{% if session.get('user') %}
+<button type="button" class="vfab" id="vfab" aria-label="Ask by voice. Hold to talk" title="Hold to talk, or tap">{{ ui.icon('mic') }}</button>
+<section class="vpanel" id="vpanel" hidden aria-label="Voice assistant">
+  <div class="vp-head">
+    <div><b>Ask Wardline</b><span class="muted">Bangla, Banglish or English</span></div>
+    <button type="button" class="btn small quiet" id="vclose" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <div class="vp-body" id="vbody">
+    <div class="vp-hint" id="vhint">
+      <p class="muted">Hold the mic and speak, or tap one of these</p>
+      <div class="vp-try">
+        <button type="button" data-ask="C ward e koyta bed khali?">C ward e koyta bed khali?</button>
+        <button type="button" data-ask="Waiting room e koyjon ache?">Waiting room e koyjon ache?</button>
+        <button type="button" data-ask="Aj rate Paediatrics e koyjon nurse?">Aj rate Paediatrics e koyjon nurse?</button>
+        <button type="button" data-ask="Gloves koydin cholbe?">Gloves koydin cholbe?</button>
+        <button type="button" data-ask="Koyta message er reply baki?">Koyta message er reply baki?</button>
+        <button type="button" data-ask="Open the beds page">Open the beds page</button>
+      </div>
+    </div>
+  </div>
+  <div class="vp-status" id="vstatus" hidden><span class="vp-wave"><i></i><i></i><i></i><i></i><i></i></span><span id="vstatustext">Listening</span></div>
+  <form class="vp-type" id="vtype" autocomplete="off">
+    <input id="vtext" placeholder="Or type: B ward e koyta bed khali?" aria-label="Type a question">
+    <button class="btn small quiet" aria-label="Ask">{{ ui.icon('send') }}</button>
+    <button type="button" class="vmic" id="vmic" aria-label="Hold to talk">{{ ui.icon('mic') }}</button>
+  </form>
+</section>
+<script src="{{ url_for('static', filename='voice.js') }}" defer></script>
+{% endif %}
 </body>
 </html>

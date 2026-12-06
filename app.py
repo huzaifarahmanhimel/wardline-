@@ -1427,6 +1427,59 @@ def message_send(pid):
     return message_reply(pid)
 
 
+def waiting_now(con):
+    rows = con.execute("SELECT a.*, p.name, pr.name prov FROM appointments a JOIN patients p ON p.id=a.patient_id "
+                       "JOIN providers pr ON pr.id=a.provider_id WHERE date(a.start)=? AND a.status='checked in'",
+                       (date.today().isoformat(),)).fetchall()
+    out = [{"name": r["name"], "prov": r["prov"],
+            "wait": int((now() - datetime.fromisoformat(r["status_at"] or r["start"])).total_seconds() // 60)} for r in rows]
+    return sorted(out, key=lambda w: -w["wait"])
+
+
+@app.post("/voice")
+def voice_ask():
+    """One voice (or typed) question in, one answer out. Numbers always come from the database."""
+    import voice
+    from agents import is_clinical
+    text = (request.form.get("text") or "").strip()
+    audio = request.files.get("audio")
+    if audio and not text:
+        if not ai.enabled():
+            return jsonify(error="Voice needs the free Groq key (GROQ_API_KEY). You can still type a question below.")
+        data = audio.read()
+        if len(data) < 1500:
+            return jsonify(error="That was too short. Hold the mic while you speak.")
+        mime = (audio.mimetype or "audio/webm").split(";")[0]
+        ext = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-m4a": "m4a"}.get(mime, "webm")
+        text = ai.transcribe(data, f"voice.{ext}", mime)
+        if text is None:
+            return jsonify(error=f"Couldn't hear that: {ai.last_error or 'speech service unavailable'}. Try again or type it.")
+        if not text.strip():
+            return jsonify(error="I didn't hear any words. Try again a little closer to the mic.")
+    if not text:
+        return jsonify(error="Say or type a question")
+    cmd = None if is_clinical(text) else ai.parse_voice(text)
+    source = "ai" if cmd else "rules"
+    if not cmd or cmd["command"] == "unknown":
+        rule = voice.rule_parse(text, is_clinical)
+        if not cmd or rule["command"] != "unknown":
+            cmd, source = rule, "rules"
+    con = db.connect()
+    H = {"bed_board": bed_board, "roster_state": roster_state, "stock_state": stock_state, "bill_detail": bill_detail,
+         "url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS, "schedule_today": waiting_now}
+    try:
+        out = voice.answer(con, cmd, H)
+    except Exception as e:  # never let a voice question break the page
+        app.logger.exception("voice")
+        out = {"lang": cmd["lang"], "command": "error",
+               "text": "দুঃখিত, উত্তর বের করতে সমস্যা হয়েছে।" if cmd["lang"] == "bn" else "Sorry, something went wrong working that out."}
+    db.log(con, actor(), "voice", "voice", None, f'"{text[:90]}" → {out["command"]}')
+    con.commit()
+    con.close()
+    out.update(heard=text, source=source)
+    return jsonify(out)
+
+
 @app.route("/exceptions")
 def exceptions():
     con = db.connect()

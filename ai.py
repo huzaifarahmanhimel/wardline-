@@ -7,6 +7,8 @@ Put your key in a .env file next to app.py:
 No key, no internet, or a rate-limit error: every function returns None and
 the agents fall back to their normal rules. Only the minimum text is sent
 (message body, visit reason, bill figures). No names, MRNs or phone numbers.
+The one exception is the voice assistant: a staff member's spoken question goes
+to Groq to be transcribed and understood, so a patient name they say goes too.
 """
 import json
 import os
@@ -125,3 +127,65 @@ why a bill was held and what the staff member should do next. No patient names. 
 def billing_note(facts):
     out = _chat(BILLING_PROMPT, json.dumps(facts), max_tokens=150)
     return str(out["note"]).strip() if out and out.get("note") else None
+
+
+# ------------------------------------------------------------------ 4. voice assistant
+
+STT_URL = os.environ.get("AI_BASE_URL", "https://api.groq.com/openai/v1") + "/audio/transcriptions"
+STT_MODEL = os.environ.get("GROQ_STT_MODEL") or "whisper-large-v3"
+STT_HINT = ("Wardline hospital, Dhaka. C ward e koyta bed khali? Waiting room e koyjon ache? "
+            "Aj rate Paediatrics e koyjon nurse? Gloves koydin cholbe? Bill koto? বেড খালি, নার্স, বিল, স্যালাইন.")
+
+
+def transcribe(audio, filename="voice.webm", mime="audio/webm"):
+    """Speech to text with Groq Whisper. Returns the text, or None."""
+    global last_error
+    if not enabled():
+        return None
+    boundary = "----wardline" + os.urandom(8).hex()
+    parts = []
+    for name, value in (("model", STT_MODEL), ("prompt", STT_HINT), ("response_format", "json"), ("temperature", "0")):
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                 f"Content-Type: {mime}\r\n\r\n".encode() + audio + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(STT_URL, data=b"".join(parts), headers={
+        "Authorization": f"Bearer {key()}", "Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "wardline/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.load(r)
+        last_error = None
+        return (data.get("text") or "").strip()
+    except urllib.error.HTTPError as e:
+        last_error = {429: "daily free limit reached", 401: "API key not accepted, check GROQ_API_KEY",
+                      400: "audio not accepted", 413: "recording too long"}.get(e.code, f"HTTP {e.code}")
+    except Exception as e:
+        last_error = type(e).__name__
+    return None
+
+
+VOICE_PROMPT = """You turn a hospital staff member's spoken question into ONE command for an admin dashboard.
+They speak English, Bangla or Banglish. You never answer the question yourself; you only pick the command.
+
+Commands and their args:
+- beds_free {"ward": "A|B|C|D|null"}   free beds. Wards: A General medicine, B Surgery, C Paediatrics (shishu), D High dependency (HDU, ICU)
+- waiting_room {}                      who is waiting in outpatients
+- nurses_on {"ward": "A|B|C|D|null", "shift": "day|night|null", "when": "today|tomorrow"}
+- stock_days {"item": "<item in English, e.g. gloves, saline, N95, syringe, paracetamol>"}   how long a supply will last
+- patient_bill {"name": "<patient name in English letters>"}
+- messages_pending {}                   patient messages that still need a reply
+- open_page {"page": "overview|exceptions|patients|schedule|beds|staffing|supplies|billing|packages|messages|agents|audit"}
+- run_agent {"agent": "scheduling|beds|staffing|inventory|billing|comms|all"}
+- clinical {}   ANY question about symptoms, diagnosis, medicines, doses or treatment
+- unknown {}
+
+Reply as JSON: {"command": "...", "args": {...}, "lang": "bn|en"}
+lang is "bn" if they spoke Bangla or Banglish, "en" if English.
+Transliterate any patient name into English letters (সাদিয়া রয় -> Sadia Roy)."""
+
+
+def parse_voice(text):
+    out = _chat(VOICE_PROMPT, f"Staff said: {text}", max_tokens=120)
+    if not out or "command" not in out:
+        return None
+    return {"command": str(out["command"]), "args": out.get("args") or {}, "lang": "bn" if out.get("lang") == "bn" else "en"}
