@@ -394,12 +394,196 @@ def receive_po(po_id):
 @app.route("/billing")
 def billing():
     con = db.connect()
-    claims = con.execute("SELECT c.*, p.name pname, p.mrn FROM claims c JOIN patients p ON p.id=c.patient_id ORDER BY c.id DESC").fetchall()
+    claims = con.execute("SELECT c.*, p.name pname, p.mrn, p.id pid, "
+                         "(SELECT COALESCE(SUM(amount),0) FROM payments y WHERE y.claim_id=c.id) paid "
+                         "FROM claims c JOIN patients p ON p.id=c.patient_id ORDER BY c.id DESC").fetchall()
     pending_adm = con.execute("SELECT COUNT(*) c FROM admissions WHERE status='discharged' AND billed=0").fetchone()["c"]
     pending_opd = con.execute("SELECT COUNT(*) c FROM appointments WHERE status='completed'").fetchone()["c"]
-    totals = con.execute("SELECT COALESCE(SUM(total),0) t, COALESCE(SUM(payer_share),0) payer, COALESCE(SUM(patient_share),0) pat FROM claims").fetchone()
+    totals = con.execute("SELECT COALESCE(SUM(total),0) t, COALESCE(SUM(payer_share),0) payer, COALESCE(SUM(patient_share),0) pat, "
+                         "(SELECT COALESCE(SUM(amount),0) FROM payments) collected FROM claims").fetchone()
     con.close()
-    return render_template("billing.html", claims=claims, pending=pending_adm + pending_opd, totals=totals)
+    return render_template("billing.html", claims=claims, pending=pending_adm + pending_opd, totals=totals, methods=PAY_METHODS)
+
+
+# ------------------------------------------------------------------ patients and bills
+
+PAY_METHODS = ["Cash", "bKash", "Nagad", "Card", "Bank transfer"]
+HOSPITAL = {"name": "Wardline General Hospital", "address": "House 12, Road 4, Dhanmondi, Dhaka 1205",
+            "phone": "+880 2-5815 0000"}  # demo details, change to the real hospital's
+
+
+def amount_words(n):
+    """Whole taka in English words, the way Bangladeshi receipts write it (lakh and crore)."""
+    ones = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+            "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+    tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+    def two(x):
+        return ones[x] if x < 20 else (tens[x // 10] + ("-" + ones[x % 10] if x % 10 else ""))
+
+    def three(x):
+        h, r = divmod(x, 100)
+        return " ".join(p for p in [ones[h] + " hundred" if h else "", two(r) if r else ""] if p)
+
+    n = int(round(n or 0))
+    if n == 0:
+        return "Zero taka only"
+    parts = []
+    for size, label in ((10_000_000, "crore"), (100_000, "lakh"), (1000, "thousand")):
+        q, n = divmod(n, size)
+        if q:
+            parts.append(f"{three(q) if q < 1000 else amount_words(q)[:-10].lower()} {label}")
+    if n:
+        parts.append(three(n))
+    text = " ".join(parts)
+    return text[0].upper() + text[1:] + " taka only"
+
+
+def age(dob):
+    d = date.fromisoformat(dob)
+    t = date.today()
+    return t.year - d.year - ((t.month, t.day) < (d.month, d.day))
+
+
+def bill_detail(con, cid):
+    c = con.execute("SELECT * FROM claims WHERE id=?", (cid,)).fetchone()
+    if not c:
+        return None
+    p = con.execute("SELECT * FROM patients WHERE id=?", (c["patient_id"],)).fetchone()
+    lines = [dict(r, line_total=r["qty"] * r["amount"]) for r in
+             con.execute("SELECT * FROM charges WHERE claim_id=? ORDER BY id", (cid,))]
+    pays = con.execute("SELECT * FROM payments WHERE claim_id=? ORDER BY id", (cid,)).fetchall()
+    paid = sum(x["amount"] for x in pays)
+    source = None
+    if lines:
+        first = lines[0]
+        if first["source"] == "admission":
+            source = con.execute("SELECT a.*, b.label bed, w.name ward FROM admissions a JOIN beds b ON b.id=a.bed_id "
+                                 "JOIN wards w ON w.id=b.ward_id WHERE a.id=?", (first["source_id"],)).fetchone()
+            source = dict(source, kind="Inpatient stay") if source else None
+        else:
+            source = con.execute("SELECT a.*, pr.name prov, pr.clinic, pr.room FROM appointments a "
+                                 "JOIN providers pr ON pr.id=a.provider_id WHERE a.id=?", (first["source_id"],)).fetchone()
+            source = dict(source, kind="Outpatient visit") if source else None
+    balance = max(0, c["patient_share"] - paid)
+    return {"c": c, "p": p, "lines": lines, "pays": pays, "paid": paid, "balance": balance, "source": source,
+            "pct": round(c["payer_share"] / c["total"] * 100) if c["total"] else 0,
+            "state": "Paid" if balance == 0 and c["patient_share"] > 0 else ("Part paid" if paid else "Unpaid")}
+
+
+@app.route("/patients")
+def patients():
+    con = db.connect()
+    q = (request.args.get("q") or "").strip()
+    sql = ("SELECT p.*, (SELECT COUNT(*) FROM claims c WHERE c.patient_id=p.id) bills, "
+           "(SELECT COALESCE(SUM(c.patient_share),0) FROM claims c WHERE c.patient_id=p.id) - "
+           "(SELECT COALESCE(SUM(y.amount),0) FROM payments y WHERE y.patient_id=p.id) balance, "
+           "(SELECT b.label FROM beds b WHERE b.patient_id=p.id) bed FROM patients p")
+    args = ()
+    if q:
+        sql += " WHERE p.name LIKE ? OR p.mrn LIKE ? OR p.phone LIKE ?"
+        args = (f"%{q}%",) * 3
+    rows = con.execute(sql + " ORDER BY (bed IS NULL), p.name", args).fetchall()
+    con.close()
+    return render_template("patients.html", rows=rows, q=q)
+
+
+@app.route("/patients/mrn/<mrn>")
+def patient_by_mrn(mrn):
+    con = db.connect()
+    p = con.execute("SELECT id FROM patients WHERE mrn=?", (mrn,)).fetchone()
+    con.close()
+    return redirect(url_for("patient", pid=p["id"])) if p else redirect(url_for("patients", q=mrn))
+
+
+@app.route("/patients/<int:pid>")
+def patient(pid):
+    con = db.connect()
+    p = con.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        flash("Patient not found")
+        return redirect(url_for("patients"))
+    stay = con.execute("SELECT a.*, b.label bed, w.name ward FROM admissions a JOIN beds b ON b.id=a.bed_id "
+                       "JOIN wards w ON w.id=b.ward_id WHERE a.patient_id=? ORDER BY a.id DESC LIMIT 1", (pid,)).fetchone()
+    bills = [bill_detail(con, r["id"]) for r in con.execute("SELECT id FROM claims WHERE patient_id=? ORDER BY id DESC", (pid,))]
+    pays = con.execute("SELECT y.*, 'CL-' || printf('%04d', y.claim_id) bill FROM payments y WHERE y.patient_id=? ORDER BY y.id DESC", (pid,)).fetchall()
+    visits = con.execute("SELECT a.*, pr.name prov, pr.clinic FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
+                         "WHERE a.patient_id=? ORDER BY a.start DESC LIMIT 8", (pid,)).fetchall()
+    msgs = con.execute("SELECT * FROM messages WHERE patient_id=? ORDER BY id DESC LIMIT 6", (pid,)).fetchall()
+    con.close()
+    totals = {"billed": sum(b["c"]["total"] for b in bills), "insurer": sum(b["c"]["payer_share"] for b in bills),
+              "paid": sum(b["paid"] for b in bills), "balance": sum(b["balance"] for b in bills)}
+    return render_template("patient.html", p=p, age=age(p["dob"]), stay=stay, bills=bills, pays=pays, visits=visits,
+                           msgs=msgs, totals=totals, methods=PAY_METHODS)
+
+
+@app.post("/bills/<int:cid>/pay")
+def pay_bill(cid):
+    con = db.connect()
+    b = bill_detail(con, cid)
+    try:
+        amount = int(float(request.form.get("amount", 0)))
+    except ValueError:
+        amount = 0
+    method = request.form.get("method") if request.form.get("method") in PAY_METHODS else "Cash"
+    if not b:
+        con.close()
+        return redirect(url_for("billing"))
+    if amount <= 0 or amount > b["balance"]:
+        con.close()
+        flash(f"Enter an amount between {money(1)} and {money(b['balance'])}")
+        return back("billing")
+    cur = db.write(con, actor(), "INSERT INTO payments (claim_id, patient_id, amount, method, reference, received_by, created_at) "
+                                 "VALUES (?,?,?,?,?,?,?)",
+                   (cid, b["p"]["id"], amount, method, (request.form.get("reference") or "").strip()[:40],
+                    session.get("user", {}).get("name", "Staff"), iso(now())))
+    db.log(con, actor(), "received payment", "claims", cid, f"{money(amount)} by {method} from {b['p']['name']}")
+    con.commit()
+    con.close()
+    flash({"lines": [f"Payment of {money(amount)} received from {b['p']['name']}"], "count": 1,
+           "href": url_for("receipt", pay_id=cur.lastrowid), "label": "Print receipt"})
+    return back("billing")
+
+
+@app.route("/bills/<int:cid>")
+def bill_sheet(cid):
+    con = db.connect()
+    b = bill_detail(con, cid)
+    con.close()
+    if not b:
+        return redirect(url_for("billing"))
+    return render_template("print_bill.html", b=b, hospital=HOSPITAL, words=amount_words)
+
+
+@app.route("/payments/<int:pay_id>/receipt")
+def receipt(pay_id):
+    con = db.connect()
+    y = con.execute("SELECT * FROM payments WHERE id=?", (pay_id,)).fetchone()
+    if not y:
+        con.close()
+        return redirect(url_for("billing"))
+    b = bill_detail(con, y["claim_id"])
+    paid_before = sum(x["amount"] for x in b["pays"] if x["id"] < pay_id)
+    con.close()
+    return render_template("print_receipt.html", y=y, b=b, hospital=HOSPITAL, words=amount_words,
+                           balance_after=max(0, b["c"]["patient_share"] - paid_before - y["amount"]))
+
+
+@app.route("/patients/<int:pid>/statement")
+def statement(pid):
+    con = db.connect()
+    p = con.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return redirect(url_for("patients"))
+    bills = [bill_detail(con, r["id"]) for r in con.execute("SELECT id FROM claims WHERE patient_id=? ORDER BY id", (pid,))]
+    con.close()
+    totals = {"billed": sum(b["c"]["total"] for b in bills), "insurer": sum(b["c"]["payer_share"] for b in bills),
+              "share": sum(b["c"]["patient_share"] for b in bills), "paid": sum(b["paid"] for b in bills),
+              "balance": sum(b["balance"] for b in bills)}
+    return render_template("print_statement.html", p=p, age=age(p["dob"]), bills=bills, totals=totals,
+                           hospital=HOSPITAL, words=amount_words)
 
 
 @app.route("/messages")

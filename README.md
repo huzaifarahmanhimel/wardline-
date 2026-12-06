@@ -13,6 +13,13 @@ Open http://127.0.0.1:5000. The database (wardline.db) is created with demo data
 
 The app opens on a sign-in page. It is a demo login: any name and any password work. The name you type labels your actions in the audit log (for example "Nusrat Rahman approved order"). Passwords are not checked or stored, so add real authentication before using it with real patient data.
 
+## Patients and bills
+
+- **Patients** page: search by name, record number or phone; each patient has a page with their stay, visits, messages and every bill broken down line by line
+- **Collect payment** on any bill (Cash, bKash, Nagad, card or bank transfer, with an optional transaction ID)
+- Printable **bill sheet**, **money receipt** and **billing statement** for each patient, with the amount in words (lakh and crore). Use "Print or save as PDF"
+- Hospital name and address on printouts are set in `HOSPITAL` in `app.py`
+
 ## Deploy on Vercel (free)
 
 1. Go to https://vercel.com/new and sign in with GitHub

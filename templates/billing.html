@@ -5,31 +5,34 @@
 <div class="page-head">
   <div>
     <h1>Billing and insurance claims</h1>
-    <p class="sub">Charges are compiled from bed days and visits, coverage is checked against the patient's policy on file, and the claim is submitted. Expired cover is held for a person.</p>
+    <p class="sub">Charges come from bed days and visits, coverage is checked against the policy on file, and the claim goes to the insurer. Open a bill for its full breakdown, print it, or take a payment.</p>
   </div>
 </div>
 
-<div class="stats" style="grid-template-columns:repeat(4,1fr)">
+<div class="stats">
   <div class="card stat"><div class="label">Ready to bill</div><div class="figure num">{{ pending }}</div><div class="note">discharges and completed visits</div></div>
   <div class="card stat"><div class="label">Billed so far</div><div class="figure num">{{ totals.t|money }}</div><div class="note">{{ claims|length }} bills</div></div>
-  <div class="card stat"><div class="label">Claimed from insurers</div><div class="figure num">{{ totals.payer|money }}</div><div class="note">payer share</div></div>
-  <div class="card stat"><div class="label">Due from patients</div><div class="figure num">{{ totals.pat|money }}</div><div class="note">co-pay and self-pay</div></div>
+  <div class="card stat"><div class="label">Claimed from insurers</div><div class="figure num">{{ totals.payer|money }}</div><div class="note">insurer share</div></div>
+  <div class="card stat lead"><div class="label">Still due from patients</div><div class="figure num">{{ (totals.pat - totals.collected)|money }}</div><div class="note">{{ totals.collected|money }} collected of {{ totals.pat|money }}</div></div>
 </div>
 
 <section class="card">
-  <div class="card-head"><h2>Bills</h2></div>
+  <div class="card-head"><h2>Bills</h2><span class="mono muted">Newest first</span></div>
   {% if claims %}
-  <table>
-    <tr><th>Bill</th><th>Patient</th><th>Payer</th><th>Status</th><th class="num">Total</th><th class="num">Insurer</th><th class="num">Patient</th></tr>
+  <table class="stack-sm">
+    <tr><th>Bill</th><th>Patient</th><th>Payer</th><th>Status</th><th class="num">Total</th><th class="num">Insurer</th><th class="num">Patient</th><th class="num">Balance</th><th></th></tr>
     {% for c in claims %}
+    {% set bal = c.patient_share - c.paid %}
     <tr>
-      <td class="mono">CL-{{ '%04d'|format(c.id) }}</td>
-      <td>{{ ui.who(c.pname, c.mrn) }}</td>
-      <td class="secondary">{{ c.payer }}</td>
-      <td><span class="status"><span class="dot {{ 'accent' if c.status == 'submitted' else '' }}"></span>{{ c.status|capitalize }}</span></td>
-      <td class="num mono">{{ c.total|money }}</td>
-      <td class="num mono">{{ c.payer_share|money }}</td>
-      <td class="num mono">{{ c.patient_share|money }}</td>
+      <td data-l="Bill"><a class="go-link mono" href="{{ url_for('bill_sheet', cid=c.id) }}" target="_blank">CL-{{ '%04d'|format(c.id) }}</a></td>
+      <td data-l="Patient">{{ ui.who(c.pname, c.mrn) }}</td>
+      <td data-l="Payer" class="secondary">{{ c.payer }}</td>
+      <td data-l="Status"><span class="status"><span class="dot {{ 'accent' if c.status == 'submitted' else '' }}"></span>{{ c.status|capitalize }}</span></td>
+      <td data-l="Total" class="num mono">{{ c.total|money }}</td>
+      <td data-l="Insurer" class="num mono">{{ c.payer_share|money }}</td>
+      <td data-l="Patient" class="num mono">{{ c.patient_share|money }}</td>
+      <td data-l="Balance" class="num mono">{% if bal > 0 %}<span class="neg">{{ bal|money }}</span>{% elif c.patient_share %}<span class="pos">Paid</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="num"><a class="btn small" href="{{ url_for('patient', pid=c.pid) }}">{{ 'Collect' if bal > 0 else 'Details' }}</a></td>
     </tr>
     {% endfor %}
   </table>

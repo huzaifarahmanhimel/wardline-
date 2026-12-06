@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS claims (
     id INTEGER PRIMARY KEY, patient_id INTEGER, payer TEXT, total INTEGER,
     payer_share INTEGER, patient_share INTEGER, status TEXT, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY, claim_id INTEGER, patient_id INTEGER, amount INTEGER, method TEXT,
+    reference TEXT, received_by TEXT, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, patient_id INTEGER, direction TEXT, kind TEXT, body TEXT,
     status TEXT, send_at TEXT, created_at TEXT
@@ -307,6 +311,8 @@ def init(reset=False):
     con = connect()
     if fresh:
         seed(con)
+    else:
+        con.executescript(SCHEMA)  # adds any tables introduced since this database was made
     con.close()
 
 

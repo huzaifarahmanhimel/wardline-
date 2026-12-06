@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }}{% endblock %}
+{% block content %}
+<div class="patient-head card">
+  <span class="av av-lg">{{ p.name|initials }}</span>
+  <div class="ph-main">
+    <h1>{{ p.name }}</h1>
+    <div class="ph-meta">
+      {{ ui.band(p.mrn) }}
+      <span>{{ age }} years</span>
+      <span class="mono">{{ p.phone[:5] }}••••{{ p.phone[-2:] }}</span>
+      <span>{{ p.payer }}{% if p.policy_no %} · <span class="mono">{{ p.policy_no }}</span>{% endif %}</span>
+      {% if p.payer != 'Self-pay' %}
+      <span class="status"><span class="dot {{ 'ok' if p.coverage_status == 'active' else 'bad' }}"></span>Cover {{ p.coverage_status }}{% if p.coverage_status == 'active' %}, {{ p.coverage_pct }}%{% endif %}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="row-actions ph-actions">
+    <a class="btn" href="{{ url_for('statement', pid=p.id) }}" target="_blank">{{ ui.icon('printer') }}Billing statement</a>
+    <a class="btn quiet" href="{{ url_for('patients') }}">All patients</a>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="card stat"><div class="label">Total billed</div><div class="figure num">{{ totals.billed|money }}</div><div class="note">{{ bills|length }} {{ 'bill' if bills|length == 1 else 'bills' }}</div></div>
+  <div class="card stat"><div class="label">Covered by insurer</div><div class="figure num">{{ totals.insurer|money }}</div><div class="note">{{ p.payer }}</div></div>
+  <div class="card stat"><div class="label">Paid by patient</div><div class="figure num">{{ totals.paid|money }}</div><div class="note">{{ pays|length }} {{ 'payment' if pays|length == 1 else 'payments' }}</div></div>
+  <div class="card stat {{ 'lead' if totals.balance > 0 }}"><div class="label">Balance due</div><div class="figure num">{{ totals.balance|money }}</div><div class="note">{{ 'Nothing owed' if totals.balance == 0 else 'Collect at the cash counter' }}</div></div>
+</div>
+
+<div class="split">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Bills and breakdown</h2><span class="mono muted">{{ bills|length }}</span></div>
+      {% for b in bills %}
+      <article class="bill">
+        <div class="bill-top">
+          <div>
+            <div class="bill-id mono">CL-{{ '%04d'|format(b.c.id) }}</div>
+            <div class="muted bill-src">{% if b.source %}{{ b.source.kind }} · {% if b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, bed {{ b.source.bed }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.prov }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</div>
+          </div>
+          <span class="status"><span class="dot {{ {'Paid':'ok','Part paid':'warn','Unpaid':'bad'}[b.state] if b.c.patient_share else 'ok' }}"></span>{{ b.state if b.c.patient_share else 'Fully covered' }}</span>
+        </div>
+        <table class="lines">
+          <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+          {% for l in b.lines %}
+          <tr><td><div>{{ l.description }}</div><div class="mono muted">{{ l.code }}</div></td><td class="num mono">{{ l.qty }}</td><td class="num mono">{{ l.amount|money }}</td><td class="num mono">{{ l.line_total|money }}</td></tr>
+          {% endfor %}
+        </table>
+        <dl class="sum">
+          <dt>Total</dt><dd class="mono">{{ b.c.total|money }}</dd>
+          <dt>Insurer pays{% if b.pct %} ({{ b.pct }}%){% endif %}</dt><dd class="mono">− {{ b.c.payer_share|money }}</dd>
+          <dt>Patient share</dt><dd class="mono">{{ b.c.patient_share|money }}</dd>
+          <dt>Paid</dt><dd class="mono">− {{ b.paid|money }}</dd>
+          <dt class="strong">Balance</dt><dd class="mono strong {{ 'neg' if b.balance }}">{{ b.balance|money }}</dd>
+        </dl>
+        <div class="bill-actions">
+          <a class="btn small" href="{{ url_for('bill_sheet', cid=b.c.id) }}" target="_blank">{{ ui.icon('printer') }}Bill sheet</a>
+          {% if b.balance > 0 %}
+          <form class="pay" method="post" action="{{ url_for('pay_bill', cid=b.c.id) }}">
+            <input type="number" name="amount" min="1" max="{{ b.balance }}" value="{{ b.balance }}" aria-label="Amount">
+            <select name="method" aria-label="Payment method">{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select>
+            <input name="reference" placeholder="Txn ID (optional)" aria-label="Transaction reference">
+            <button class="btn small go">Collect payment</button>
+          </form>
+          {% endif %}
+        </div>
+      </article>
+      {% else %}<div class="empty">No bills yet. Billing creates them after a discharge or a completed visit.</div>{% endfor %}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head flat"><h2>Current stay</h2></div>
+      <div class="card-body">
+        {% if stay and stay.status == 'admitted' %}
+        <dl class="kv">
+          <dt>Ward</dt><dd>{{ stay.ward }}</dd>
+          <dt>Bed</dt><dd class="mono">{{ stay.bed }}</dd>
+          <dt>Admitted</dt><dd class="mono">{{ stay.admitted_at|dt('%d %b, %H:%M') }}</dd>
+          <dt>Expected out</dt><dd class="mono">{{ stay.expected_discharge|dt('%d %b %Y') }}</dd>
+        </dl>
+        {% else %}<p class="muted" style="margin:0">Not admitted{% if stay %}. Last discharged {{ stay.discharged_at|dt('%d %b %Y') }}{% endif %}.</p>{% endif %}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head flat"><h2>Payments</h2></div>
+      {% if pays %}
+      <ul class="queue">
+        {% for y in pays %}
+        <li>
+          <div class="q-top"><span class="mono">RC-{{ '%04d'|format(y.id) }} · {{ y.bill }}</span><span class="mono">{{ y.created_at|dt('%d %b %H:%M') }}</span></div>
+          <div class="pay-row"><span class="q-sum mono">{{ y.amount|money }}</span><span class="muted">{{ y.method }}{% if y.reference %} · {{ y.reference }}{% endif %}</span>
+            <a class="go-link" href="{{ url_for('receipt', pay_id=y.id) }}" target="_blank">Receipt</a></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">No payments yet</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head flat"><h2>Visits</h2></div>
+      {% if visits %}
+      <ul class="queue">
+        {% for v in visits %}
+        <li><div class="q-top"><span>{{ v.clinic }}</span><span class="mono">{{ v.start|dt('%d %b, %H:%M') }}</span></div>
+          <div class="q-detail">{{ v.prov }} · {{ v.status|capitalize }}</div></li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">No visits</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head flat"><h2>Messages</h2></div>
+      {% if msgs %}
+      <ul class="queue">
+        {% for m in msgs %}
+        <li><div class="q-top"><span>{{ 'From patient' if m.direction == 'in' else m.kind|capitalize }}</span><span class="mono">{{ (m.send_at or m.created_at)|dt('%d %b') }}</span></div>
+          <div class="q-detail">{{ m.body }}</div></li>
+        {% endfor %}
+      </ul>
+      {% else %}<div class="empty">No messages</div>{% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

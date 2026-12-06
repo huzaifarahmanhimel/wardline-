@@ -1,0 +1,45 @@
+{% extends "print_base.html" %}
+{% block title %}Statement · {{ p.name }}{% endblock %}
+{% block back %}{{ url_for('patient', pid=p.id) }}{% endblock %}
+{% block doc %}
+<div class="t">BILLING STATEMENT</div>
+<div class="n mono">{{ p.mrn }}</div>
+<div class="n">As of {{ today.strftime('%d %B %Y') }}</div>
+{% endblock %}
+{% block body %}
+<div class="grid2">
+  <div class="box">
+    <div class="lbl">Patient</div>
+    <div><strong>{{ p.name }}</strong><span class="band">{{ p.mrn }}</span></div>
+    <div>{{ age }} years · <span class="mono">{{ p.phone }}</span></div>
+  </div>
+  <div class="box">
+    <div class="lbl">Insurance</div>
+    <div>{{ p.payer }}{% if p.policy_no %} · <span class="mono">{{ p.policy_no }}</span>{% endif %}</div>
+    {% if p.payer != 'Self-pay' %}<div>Cover {{ p.coverage_status }}{% if p.coverage_status == 'active' %}, {{ p.coverage_pct }}%{% endif %}</div>{% endif %}
+  </div>
+</div>
+
+{% if bills %}
+{% for b in bills %}
+<h2>CL-{{ '%04d'|format(b.c.id) }} · {{ b.source.kind if b.source else 'Service' }}{% if b.source %} · {% if b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</h2>
+<table>
+  <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+  {% for l in b.lines %}<tr><td>{{ l.description }} <span class="code mono">{{ l.code }}</span></td><td class="num">{{ l.qty }}</td><td class="num">{{ l.amount|money }}</td><td class="num">{{ l.line_total|money }}</td></tr>{% endfor %}
+  <tr><td colspan="3" style="text-align:right;color:#525252">Insurer {{ b.c.payer_share|money }} · patient {{ b.c.patient_share|money }} · paid {{ b.paid|money }}</td><td class="num"><strong>{{ b.balance|money }}</strong></td></tr>
+</table>
+{% endfor %}
+
+<div class="totals">
+  <div><span>Total charges</span><span class="mono">{{ totals.billed|money }}</span></div>
+  <div><span>Covered by insurer</span><span class="mono">− {{ totals.insurer|money }}</span></div>
+  <div><span>Patient share</span><span class="mono">{{ totals.share|money }}</span></div>
+  <div><span>Paid</span><span class="mono">− {{ totals.paid|money }}</span></div>
+  <div class="grand"><span>Balance due</span><span class="mono">{{ totals.balance|money }}</span></div>
+</div>
+<div class="words"><strong>In words:</strong> {{ words(totals.balance) }}</div>
+{% else %}
+<p style="margin-top:24px;color:#525252">No bills for this patient yet.</p>
+{% endif %}
+<div class="sign"><div>Billing department</div><div>Patient or guardian</div></div>
+{% endblock %}

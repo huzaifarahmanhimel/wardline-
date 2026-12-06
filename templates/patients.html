@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Patients{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Patients</h1>
+    <p class="sub">Admin record for each patient: stay, visits, bills, payments and messages. Admitted patients first.</p>
+  </div>
+  <form class="search" method="get" role="search">
+    {{ ui.icon('search') }}
+    <input name="q" value="{{ q }}" placeholder="Name, record number or phone" aria-label="Search patients">
+  </form>
+</div>
+
+<section class="card">
+  {% if rows %}
+  <table class="stack-sm">
+    <tr><th>Patient</th><th>Age</th><th>Payer</th><th>Bed</th><th class="num">Bills</th><th class="num">Balance due</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td data-l="Patient">{{ ui.who(r.name, r.mrn) }}</td>
+      <td data-l="Age" class="mono">{{ ((today - (r.dob|todate)).days // 365) }}</td>
+      <td data-l="Payer" class="secondary">{{ r.payer }}{% if r.coverage_status == 'expired' %} <span class="status"><span class="dot bad"></span>expired</span>{% endif %}</td>
+      <td data-l="Bed">{% if r.bed %}<span class="mono">{{ r.bed }}</span>{% else %}<span class="muted">Not admitted</span>{% endif %}</td>
+      <td data-l="Bills" class="num mono">{{ r.bills }}</td>
+      <td data-l="Balance due" class="num mono {{ 'neg' if r.balance > 0 }}">{{ r.balance|money if r.balance > 0 else '–' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<div class="empty">No patient matches "{{ q }}"</div>{% endif %}
+</section>
+{% endblock %}

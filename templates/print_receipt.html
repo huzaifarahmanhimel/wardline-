@@ -1,0 +1,39 @@
+{% extends "print_base.html" %}
+{% set c = b.c %}{% set p = b.p %}
+{% block title %}Receipt RC-{{ '%04d'|format(y.id) }}{% endblock %}
+{% block back %}{{ url_for('patient', pid=p.id) }}{% endblock %}
+{% block doc %}
+<div class="t">MONEY RECEIPT</div>
+<div class="n mono">RC-{{ '%04d'|format(y.id) }}</div>
+<div class="n">{{ y.created_at|dt('%d %B %Y, %H:%M') }}</div>
+{% endblock %}
+{% block body %}
+<div class="grid2">
+  <div class="box">
+    <div class="lbl">Received from</div>
+    <div><strong>{{ p.name }}</strong><span class="band">{{ p.mrn }}</span></div>
+    <div class="mono">{{ p.phone }}</div>
+  </div>
+  <div class="box">
+    <div class="lbl">Against bill</div>
+    <div class="mono">CL-{{ '%04d'|format(c.id) }}</div>
+    <div class="lbl" style="margin-top:8px">Payment method</div>
+    <div>{{ y.method }}{% if y.reference %} · <span class="mono">{{ y.reference }}</span>{% endif %}</div>
+  </div>
+</div>
+
+<table>
+  <tr><th>Description</th><th class="num">Amount</th></tr>
+  <tr><td>Payment towards bill CL-{{ '%04d'|format(c.id) }}{% if b.source %} ({{ b.source.kind|lower }}){% endif %}</td><td class="num">{{ y.amount|money }}</td></tr>
+</table>
+
+<div class="totals">
+  <div><span>Patient share of bill</span><span class="mono">{{ c.patient_share|money }}</span></div>
+  <div><span>This payment</span><span class="mono">{{ y.amount|money }}</span></div>
+  <div class="grand"><span>Balance after this payment</span><span class="mono">{{ balance_after|money }}</span></div>
+</div>
+<div class="words"><strong>Received with thanks:</strong> {{ words(y.amount) }}</div>
+
+<div style="margin-top:20px"><span class="stamp {{ 'due' if balance_after else '' }}">{{ 'PART PAYMENT' if balance_after else 'PAID IN FULL' }}</span></div>
+<div class="sign"><div>Received by: {{ y.received_by }}</div><div>Payer's signature</div></div>
+{% endblock %}

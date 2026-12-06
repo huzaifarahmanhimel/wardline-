@@ -1,0 +1,58 @@
+{% extends "print_base.html" %}
+{% set c = b.c %}{% set p = b.p %}
+{% block title %}Bill CL-{{ '%04d'|format(c.id) }}{% endblock %}
+{% block back %}{{ url_for('patient', pid=p.id) }}{% endblock %}
+{% block doc %}
+<div class="t">BILL</div>
+<div class="n mono">CL-{{ '%04d'|format(c.id) }}</div>
+<div class="n">{{ c.created_at|dt('%d %B %Y') }}</div>
+{% endblock %}
+{% block body %}
+<div class="grid2">
+  <div class="box">
+    <div class="lbl">Bill to</div>
+    <div><strong>{{ p.name }}</strong><span class="band">{{ p.mrn }}</span></div>
+    <div class="mono">{{ p.phone }}</div>
+  </div>
+  <div class="box">
+    <div class="lbl">{{ b.source.kind if b.source else 'Service' }}</div>
+    {% if b.source and b.source.kind == 'Inpatient stay' %}
+      <div>{{ b.source.ward }}, bed <span class="mono">{{ b.source.bed }}</span></div>
+      <div class="mono">{{ b.source.admitted_at|dt('%d %b %Y') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}</div>
+    {% elif b.source %}
+      <div>{{ b.source.clinic }} · {{ b.source.prov }}</div>
+      <div class="mono">{{ b.source.start|dt('%d %b %Y, %H:%M') }} · {{ b.source.room }}</div>
+    {% endif %}
+    <div class="lbl" style="margin-top:8px">Payer</div>
+    <div>{{ c.payer }}{% if p.policy_no %} · <span class="mono">{{ p.policy_no }}</span>{% endif %}</div>
+  </div>
+</div>
+
+<table>
+  <tr><th style="width:40px">#</th><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+  {% for l in b.lines %}
+  <tr><td class="mono">{{ loop.index }}</td><td>{{ l.description }}<div class="code mono">{{ l.code }}</div></td>
+      <td class="num">{{ l.qty }}</td><td class="num">{{ l.amount|money }}</td><td class="num">{{ l.line_total|money }}</td></tr>
+  {% endfor %}
+</table>
+
+<div class="totals">
+  <div><span>Total charges</span><span class="mono">{{ c.total|money }}</span></div>
+  <div><span>Insurer pays{% if b.pct %} ({{ b.pct }}%){% endif %}</span><span class="mono">− {{ c.payer_share|money }}</span></div>
+  <div><span>Patient share</span><span class="mono">{{ c.patient_share|money }}</span></div>
+  <div><span>Paid so far</span><span class="mono">− {{ b.paid|money }}</span></div>
+  <div class="grand"><span>Balance due</span><span class="mono">{{ b.balance|money }}</span></div>
+</div>
+<div class="words"><strong>In words:</strong> {{ words(b.balance) }}</div>
+
+{% if b.pays %}
+<h2>Payments received</h2>
+<table>
+  <tr><th>Receipt</th><th>Date</th><th>Method</th><th class="num">Amount</th></tr>
+  {% for y in b.pays %}<tr><td class="mono">RC-{{ '%04d'|format(y.id) }}</td><td class="mono">{{ y.created_at|dt('%d %b %Y, %H:%M') }}</td><td>{{ y.method }}{% if y.reference %} · {{ y.reference }}{% endif %}</td><td class="num">{{ y.amount|money }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<div style="margin-top:20px">{% if b.balance == 0 %}<span class="stamp">PAID</span>{% else %}<span class="stamp due">PAYMENT DUE</span>{% endif %}</div>
+<div class="sign"><div>Prepared by billing</div><div>Patient or guardian</div></div>
+{% endblock %}

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · {{ hospital.name }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Paper sheet: black on white, A4, prints cleanly; a dark toolbar on screen only */
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9e9ec; color: #171717; font: 13px/1.5 "IBM Plex Sans", system-ui, sans-serif; }
+  .mono, td.num, .num { font-family: "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; justify-content: space-between; align-items: center;
+         padding: 10px 16px; background: #141415; color: #ededed; }
+  .bar a, .bar button { font: 500 13px/1 "IBM Plex Sans", sans-serif; border-radius: 8px; height: 34px; padding: 0 14px; display: inline-flex;
+         align-items: center; border: 1px solid rgba(237,237,237,.15); background: #232325; color: #ededed; text-decoration: none; cursor: pointer; }
+  .bar button.go { background: #bef264; color: #10140a; border-color: #bef264; }
+  .sheet { width: min(210mm, 100% - 24px); min-height: 280mm; margin: 24px auto; background: #fff; padding: 18mm 16mm;
+           box-shadow: 0 1px 3px rgba(0,0,0,.08), 0 12px 32px rgba(0,0,0,.08); }
+  .hd { display: flex; justify-content: space-between; gap: 24px; padding-bottom: 16px; border-bottom: 2px solid #171717; }
+  .brand { display: flex; gap: 10px; align-items: flex-start; }
+  .mark { width: 22px; height: 22px; border-radius: 5px; background: #171717; position: relative; flex: none; margin-top: 2px; }
+  .mark::after { content: ""; position: absolute; left: 5px; top: 5px; bottom: 5px; width: 3px; border-radius: 2px; background: #fff; }
+  .hname { font-size: 17px; font-weight: 600; line-height: 1.2; }
+  .haddr { color: #525252; font-size: 12px; }
+  .doc { text-align: right; }
+  .doc .t { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
+  .doc .n { font-size: 13px; color: #525252; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 20px 0; }
+  .lbl { font-size: 11px; color: #737373; margin-bottom: 2px; }
+  .box { border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px 14px; }
+  .band { display: inline-block; padding: 1px 6px 1px 9px; border: 1px solid #d4d4d4; border-left: 3px solid #171717; border-radius: 4px;
+          font: 12px/1.4 "IBM Plex Mono", monospace; color: #404040; margin-left: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { text-align: left; font-weight: 500; font-size: 11px; color: #737373; border-bottom: 1px solid #171717; padding: 8px 6px; }
+  td { padding: 8px 6px; border-bottom: 1px solid #ececec; vertical-align: top; }
+  th.num, td.num { text-align: right; white-space: nowrap; }
+  .code { color: #737373; font-size: 11px; }
+  .totals { margin-left: auto; width: min(320px, 100%); margin-top: 12px; }
+  .totals div { display: flex; justify-content: space-between; padding: 5px 6px; }
+  .totals .grand { border-top: 2px solid #171717; margin-top: 4px; padding-top: 8px; font-weight: 600; font-size: 15px; }
+  .words { margin-top: 14px; padding: 10px 12px; background: #f5f5f4; border-radius: 6px; font-size: 12px; }
+  .stamp { display: inline-block; border: 2px solid #15803d; color: #15803d; border-radius: 6px; padding: 4px 10px; font-weight: 600;
+           transform: rotate(-4deg); letter-spacing: .04em; }
+  .stamp.due { border-color: #b91c1c; color: #b91c1c; }
+  .sign { display: flex; justify-content: space-between; gap: 32px; margin-top: 48px; }
+  .sign div { flex: 1; border-top: 1px solid #a3a3a3; padding-top: 6px; font-size: 11px; color: #737373; text-align: center; }
+  .foot { margin-top: 32px; font-size: 11px; color: #737373; border-top: 1px solid #e5e5e5; padding-top: 10px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 24px 0 0; }
+  @media (max-width: 640px) {
+    .sheet { padding: 20px 16px; min-height: 0; }
+    .hd, .grid2 { grid-template-columns: 1fr; flex-direction: column; }
+    .doc { text-align: left; }
+    td, th { padding: 6px 4px; }
+  }
+  @media print {
+    @page { size: A4; margin: 12mm; }
+    body { background: #fff; }
+    .bar { display: none; }
+    .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a href="{% block back %}{{ url_for('billing') }}{% endblock %}">← Back</a>
+  <button class="go" onclick="window.print()">Print or save as PDF</button>
+</div>
+<main class="sheet">
+  <header class="hd">
+    <div class="brand"><span class="mark"></span>
+      <div><div class="hname">{{ hospital.name }}</div><div class="haddr">{{ hospital.address }}<br>{{ hospital.phone }}</div></div>
+    </div>
+    <div class="doc">{% block doc %}{% endblock %}</div>
+  </header>
+  {% block body %}{% endblock %}
+  <div class="foot">Computer-generated document from Wardline. Demo data for a university project; not a real hospital bill.</div>
+</main>
+</body>
+</html>

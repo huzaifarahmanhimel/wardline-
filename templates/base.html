@@ -13,6 +13,7 @@
 <div class="shell">
   <aside class="side">
     <a class="logo" href="{{ url_for('overview') }}"><span class="logo-mark"></span>Wardline</a>
+    <div class="navs">
     <nav class="nav">
       <a href="{{ url_for('overview') }}" class="{{ 'on' if here == 'overview' }}">{{ ui.icon('grid') }}<span class="lbl">Overview</span></a>
       <a href="{{ url_for('exceptions') }}" class="{{ 'on' if here == 'exceptions' }}">{{ ui.icon('alert') }}<span class="lbl">Needs a person</span>
@@ -20,6 +21,7 @@
     </nav>
     <div class="nav-label">Operations</div>
     <nav class="nav">
+      <a href="{{ url_for('patients') }}" class="{{ 'on' if here in ('patients', 'patient') }}">{{ ui.icon('user') }}<span class="lbl">Patients</span></a>
       <a href="{{ url_for('schedule') }}" class="{{ 'on' if here == 'schedule' }}">{{ ui.icon('calendar') }}<span class="lbl">Appointments</span></a>
       <a href="{{ url_for('beds') }}" class="{{ 'on' if here == 'beds' }}">{{ ui.icon('bed') }}<span class="lbl">Beds</span></a>
       <a href="{{ url_for('staffing') }}" class="{{ 'on' if here == 'staffing' }}">{{ ui.icon('users') }}<span class="lbl">Staffing</span></a>
@@ -32,6 +34,7 @@
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
       <a href="{{ url_for('audit') }}" class="{{ 'on' if here == 'audit' }}">{{ ui.icon('file') }}<span class="lbl">Audit log</span></a>
     </nav>
+    </div>
     {% if user %}
     <div class="me">
       <span class="av">{{ user.name|initials }}</span>
@@ -56,7 +59,7 @@
         {% if m is mapping %}
         <div class="flash run">
           <div>{% for l in m.lines %}<div>{{ l }}</div>{% endfor %}</div>
-          <a class="btn small go" href="{{ m.href }}">See what it did · {{ m.count }} {{ 'action' if m.count == 1 else 'actions' }} {{ ui.icon('arrow') }}</a>
+          <a class="btn small go" href="{{ m.href }}">{% if m.label %}{{ m.label }}{% else %}See what it did · {{ m.count }} {{ 'action' if m.count == 1 else 'actions' }}{% endif %} {{ ui.icon('arrow') }}</a>
         </div>
         {% else %}<div class="flash">{{ m }}</div>{% endif %}
       {% endfor %}
