@@ -1,57 +1,187 @@
 {% extends "base.html" %}
 {% block title %}Supplies{% endblock %}
-{% block top_actions %}{{ ui.run('inventory', 'Check stock') }}{{ super() }}{% endblock %}
+{% block top_actions %}{{ ui.run('inventory', 'Let the agent reorder') }}{{ super() }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Supplies and stock</h1>
-    <p class="sub">The supplies agent reorders anything under its reorder point. Controlled drugs and orders over {{ 50000|money }} wait for sign-off.</p>
+    <p class="sub">Tap an item to issue it to a ward, order more or correct the count. Days left comes from the last two weeks of use. Controlled drugs and orders over {{ 50000|money }} wait for sign-off.</p>
   </div>
+</div>
+
+{# ---------- at a glance #}
+<div class="bed-sum">
+  <button class="bs-item" data-filter="need"><span class="bs-n mono" style="{{ 'color:var(--neg)' if totals.low }}">{{ totals.low }}</span><span>Below reorder point</span></button>
+  <button class="bs-item" data-filter="soon"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.soon }}">{{ totals.soon }}</span><span>Runs out within 10 days</span></button>
+  <a class="bs-item" href="#orders"><span class="bs-n mono">{{ totals.waiting }}</span><span>Orders waiting sign-off</span></a>
+  <a class="bs-item" href="#orders"><span class="bs-n mono">{{ totals.ordered }}</span><span>Deliveries on the way</span></a>
+  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.value|money }}</span><span>Stock value at cost</span></div>
+</div>
+
+<div class="bed-tools">
+  <div class="tabs bed-filters" role="group" aria-label="Filter stock">
+    <button class="on" data-filter="all">All <span class="mono muted">{{ items|length }}</span></button>
+    <button data-filter="need">Needs order <span class="mono muted">{{ totals.low }}</span></button>
+    <button data-filter="soon">Runs out soon <span class="mono muted">{{ totals.soon }}</span></button>
+    {% for c in cats %}<button data-filter="cat:{{ c }}">{{ c }}</button>{% endfor %}
+    <button data-filter="ctrl">Controlled</button>
+  </div>
+  <div class="search bed-search">{{ ui.icon('search') }}<input id="sq" placeholder="Find an item or supplier" aria-label="Find an item" autocomplete="off"></div>
 </div>
 
 <div class="split">
   <section class="card">
-    <div class="card-head"><h2>Stock on hand</h2><span class="mono muted">Lowest first</span></div>
-    <table>
-      <tr><th>Item</th><th>Category</th><th class="num">On hand</th><th>Against reorder point</th><th class="num">Issue to ward</th></tr>
+    <div class="card-head"><h2>Stock on hand</h2><span class="mono muted">Most urgent first</span></div>
+    <div class="stock-head"><span>Item</span><span class="num">On hand</span><span>Days left</span><span>Use, last 14 days</span><span></span></div>
+    <div class="stock-list">
       {% for i in items %}
-      {% set low = i.on_hand < i.reorder_level %}
-      {% set cap = [i.reorder_level * 2, i.on_hand]|max %}
-      <tr>
-        <td><div>{{ i.item }}</div><div class="muted" style="font-size:12px">{{ i.unit }} · {{ i.supplier }}{% if i.price %} · patient price {{ i.price|money }}{% else %} · ward stock, not billed{% endif %}{% if i.controlled %} · controlled{% endif %}</div></td>
-        <td class="secondary">{{ i.category }}</td>
-        <td class="num mono" {% if low %}style="color:var(--neg)"{% endif %}>{{ '{:,}'.format(i.on_hand) }}</td>
-        <td>
-          <div class="meter {{ 'low' if low }}"><b style="width:{{ (i.on_hand / cap * 100)|round(1) }}%"></b><i style="left:{{ (i.reorder_level / cap * 100)|round(1) }}%"></i></div>
-          <div class="muted mono" style="margin-top:4px">reorder at {{ '{:,}'.format(i.reorder_level) }}</div>
-        </td>
-        <td class="num">
-          <form class="row-actions" style="justify-content:flex-end" method="post" action="{{ url_for('use_stock', item_id=i.id) }}">
-            <input name="qty" type="number" min="1" value="10" style="width:72px;height:28px" aria-label="Quantity">
-            <button class="btn small">Issue</button>
-          </form>
-        </td>
-      </tr>
+      <button type="button" class="stock-row st-{{ i.state }}" data-item="{{ i.id }}" data-state="{{ i.state }}" data-cat="{{ i.category }}" data-ctrl="{{ 1 if i.controlled else 0 }}"
+        data-q="{{ (i.item ~ ' ' ~ i.supplier ~ ' ' ~ i.category)|lower }}">
+        <span class="sr-name">
+          <span>{{ i.item }}{% if i.controlled %} <span class="tag ctrl">Controlled</span>{% endif %}</span>
+          <span class="muted">{{ i.category }} · {{ i.unit }} · {{ i.supplier }}</span>
+        </span>
+        <span class="sr-qty num mono">{{ '{:,}'.format(i.on_hand) }}
+          <span class="muted">reorder at {{ i.reorder_level }}</span></span>
+        <span class="sr-days">
+          {% if i.state == 'out' %}<b class="neg">Out of stock</b>
+          {% elif i.days is none %}<span class="muted">Not used lately</span>
+          {% else %}<b class="mono">{{ i.days }} {{ 'day' if i.days == 1 else 'days' }}</b><span class="muted">{{ i.daily }}/day{% if i.days < 60 %} · out {{ i.runs_out.strftime('%a %d %b') }}{% endif %}</span>{% endif %}
+          {% if i.incoming %}<span class="incoming">{{ i.incoming }} on order</span>{% endif %}
+        </span>
+        <span class="spark" aria-hidden="true">{% set mx = [i.spark|max, 1]|max %}{% for v in i.spark %}<i style="height:{{ (v / mx * 100)|round }}%"></i>{% endfor %}</span>
+        <span class="sr-go">{{ ui.icon('right') }}</span>
+      </button>
       {% endfor %}
-    </table>
+    </div>
+    <div class="empty" id="noitems" hidden>Nothing matches</div>
   </section>
 
-  <section class="card">
-    <div class="card-head"><h2>Purchase orders</h2></div>
+  <section class="card" id="orders">
+    <div class="card-head"><h2>Purchase orders</h2><span class="mono muted">{{ pos|length }}</span></div>
     {% if pos %}
-    <ul class="queue">
-      {% for po in pos %}
+    {% set groups = [('pending approval', 'Waiting for sign-off'), ('ordered', 'On the way'), ('received', 'Received'), ('rejected', 'Rejected')] %}
+    {% for key, label in groups %}{% set g = pos|selectattr('status', 'equalto', key)|list %}{% if g %}
+    <div class="po-group">{{ label }} <span class="mono muted">{{ g|length }}</span></div>
+    <ul class="queue po-list">
+      {% for po in g[:8] %}
       <li>
-        <div class="q-top"><span class="mono">PO-{{ '%04d'|format(po.id) }}</span><span class="mono">{{ po.created_at|ago }}</span></div>
-        <div class="q-sum">{{ po.qty }} × {{ po.item }}</div>
-        <div class="q-detail" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <span class="status"><span class="dot {{ {'ordered':'accent','received':'ok','rejected':'bad','pending approval':'warn'}[po.status] }}"></span>{{ po.status|capitalize }} · <span class="num">{{ po.total|money }}</span></span>
-          {% if po.status == 'ordered' %}<form class="inline" method="post" action="{{ url_for('receive_po', po_id=po.id) }}"><button class="btn small">Mark received</button></form>{% endif %}
+        <div class="q-top"><span class="mono">PO-{{ '%04d'|format(po.id) }} · {{ ui.agent_name(po.created_by) }}</span><span class="mono">{{ po.created_at|ago }}</span></div>
+        <div class="q-sum">{{ po.qty }} {{ po.unit }} · {{ po.item }}</div>
+        <div class="po-row"><span class="muted">{{ po.supplier }} · <span class="mono">{{ po.total|money }}</span></span>
+          {% if key == 'pending approval' %}
+          <span class="row-actions">
+            <form class="inline" method="post" action="{{ url_for('decide_po', po_id=po.id, decision='reject') }}"><button class="btn small quiet">Reject</button></form>
+            <form class="inline" method="post" action="{{ url_for('decide_po', po_id=po.id, decision='approve') }}"><button class="btn small go">Approve</button></form>
+          </span>
+          {% elif key == 'ordered' %}
+          <form class="inline" method="post" action="{{ url_for('receive_po', po_id=po.id) }}"><button class="btn small">Mark received</button></form>
+          {% endif %}
         </div>
       </li>
       {% endfor %}
     </ul>
-    {% else %}<div class="empty">No orders yet. Run the supplies agent.</div>{% endif %}
+    {% endif %}{% endfor %}
+    {% else %}<div class="empty">No orders yet. Let the agent reorder, or order from any item.</div>{% endif %}
   </section>
 </div>
+
+{# ---------- item panel #}
+{% for i in items %}
+<template id="t-item-{{ i.id }}">
+  <div class="dr-head">
+    <div><div class="mono muted">{{ i.category }} · {{ i.supplier }}</div><h2 class="dr-title">{{ i.item }}</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  <div class="it-stats">
+    <div><b class="mono {{ 'neg' if i.state in ('out','low') }}">{{ '{:,}'.format(i.on_hand) }}</b><span class="muted">{{ i.unit }} on hand</span></div>
+    <div><b class="mono" style="{{ 'color:var(--warn)' if i.state == 'soon' }}">{{ i.days if i.days is not none else '—' }}</b><span class="muted">days left at {{ i.daily }}/day</span></div>
+    <div><b class="mono">{{ i.incoming }}</b><span class="muted">on order</span></div>
+  </div>
+  <div class="spark big" aria-hidden="true">{% set mx = [i.spark|max, 1]|max %}{% for v in i.spark %}<i style="height:{{ (v / mx * 100)|round }}%" title="{{ v }}"></i>{% endfor %}</div>
+  <div class="muted dr-small spark-cap"><span>14 days ago</span><span>Today</span></div>
+
+  <form class="dr-sec" method="post" action="{{ url_for('use_stock', item_id=i.id) }}">
+    <h3 class="dr-h3">Issue to a ward</h3>
+    <div class="qchips">{% for q in (1, 5, 10, 20) %}{% if q <= i.on_hand %}<button type="button" class="qchip" data-q="{{ q }}">{{ q }}</button>{% endif %}{% endfor %}</div>
+    <div class="row-actions">
+      <select name="ward_id" aria-label="Ward">{% for w in wards %}<option value="{{ w.id }}">{{ w.code }} · {{ w.name }}</option>{% endfor %}</select>
+      <input name="qty" type="number" min="1" max="{{ i.on_hand }}" value="{{ [5, i.on_hand]|min }}" class="qin" aria-label="Quantity">
+      <button class="btn go" {{ 'disabled' if not i.on_hand }}>Issue</button>
+    </div>
+  </form>
+
+  <form class="dr-sec" method="post" action="{{ url_for('order_stock', item_id=i.id) }}">
+    <h3 class="dr-h3">Order more <span class="muted">· {{ i.unit_cost|money }} each from {{ i.supplier }}</span></h3>
+    <div class="row-actions">
+      <input name="qty" type="number" min="1" value="{{ i.reorder_qty }}" class="oqty" data-cost="{{ i.unit_cost }}" aria-label="Order quantity">
+      <span class="mono muted ototal">{{ (i.reorder_qty * i.unit_cost)|money }}</span>
+      <button class="btn">Order</button>
+    </div>
+    <p class="muted dr-small">{% if i.controlled %}Controlled drug, so this goes for sign-off first.{% else %}Orders over {{ 50000|money }} go for sign-off first.{% endif %}{% if i.incoming %} {{ i.incoming }} already on order.{% endif %}</p>
+  </form>
+
+  <form class="dr-sec" method="post" action="{{ url_for('count_stock', item_id=i.id) }}">
+    <h3 class="dr-h3">Stock count</h3>
+    <div class="row-actions"><input name="counted" type="number" min="0" value="{{ i.on_hand }}" aria-label="Counted quantity"><button class="btn">Save count</button></div>
+    <p class="muted dr-small">Counted something different on the shelf? Enter it and the difference is logged.</p>
+  </form>
+
+  {% if moves.get(i.id) %}
+  <div class="dr-sec">
+    <h3 class="dr-h3">Recent movements</h3>
+    <ul class="moves">{% for m in moves[i.id] %}<li><span class="mono muted">{{ m.ts|dt('%a %d, %H:%M') }}</span><span class="mono num {{ 'pos' if m.delta > 0 }}">{{ '%+d'|format(m.delta) }}</span></li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</template>
+{% endfor %}
+
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+
+<script>
+{
+  const drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const rows = [...document.querySelectorAll('.stock-row')];
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; document.body.classList.remove('noscroll'); };
+  const open = id => {
+    const t = document.getElementById('t-item-' + id); if (!t) return;
+    drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true));
+    drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    const qin = drawer.querySelector('.qin');
+    drawer.querySelectorAll('.qchip').forEach(c => c.addEventListener('click', () => {
+      qin.value = c.dataset.q; drawer.querySelectorAll('.qchip').forEach(x => x.classList.toggle('on', x === c));
+    }));
+    const oq = drawer.querySelector('.oqty'), ot = drawer.querySelector('.ototal');
+    oq.addEventListener('input', () => { ot.textContent = '৳' + ((+oq.value || 0) * +oq.dataset.cost).toLocaleString('en-IN'); });
+    drawer.querySelectorAll('form').forEach(f => f.addEventListener('submit', () => f.querySelectorAll('button:not([type=button])').forEach(b => b.disabled = true)));
+    drawer.querySelector('.dr-close').focus();
+  };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  rows.forEach(r => r.addEventListener('click', () => open(r.dataset.item)));
+
+  let filter = 'all';
+  const apply = () => {
+    const q = document.getElementById('sq').value.trim().toLowerCase();
+    let n = 0;
+    rows.forEach(r => {
+      const d = r.dataset;
+      const okF = filter === 'all' || (filter === 'need' ? (d.state === 'out' || d.state === 'low') : filter === 'soon' ? d.state === 'soon'
+        : filter === 'ctrl' ? d.ctrl === '1' : filter.startsWith('cat:') ? d.cat === filter.slice(4) : true);
+      const ok = okF && (!q || d.q.includes(q));
+      r.hidden = !ok; n += ok;
+    });
+    document.getElementById('noitems').hidden = n > 0;
+  };
+  document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll('.bed-filters button').forEach(x => x.classList.toggle('on', x.dataset.filter === filter));
+    apply();
+    if (b.classList.contains('bs-item')) document.querySelector('.stock-list').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }));
+  document.getElementById('sq').addEventListener('input', apply);
+}
+</script>
 {% endblock %}

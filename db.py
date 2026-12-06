@@ -300,6 +300,32 @@ def ensure_beds(con):
                 "UPDATE beds SET status_since=strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE id=NEW.id; END")
 
 
+def ensure_stock_moves(con):
+    """Every change to on_hand is recorded by a trigger, so usage rates and history need no extra code at each call site."""
+    con.execute("CREATE TABLE IF NOT EXISTS stock_moves (id INTEGER PRIMARY KEY, item_id INTEGER, delta INTEGER, balance INTEGER, ts TEXT)")
+    con.execute("CREATE TRIGGER IF NOT EXISTS stock_move AFTER UPDATE OF on_hand ON inventory "
+                "WHEN OLD.on_hand IS NOT NEW.on_hand AND NEW.on_hand IS NOT NULL BEGIN "
+                "INSERT INTO stock_moves (item_id, delta, balance, ts) VALUES (NEW.id, NEW.on_hand - OLD.on_hand, NEW.on_hand, "
+                "strftime('%Y-%m-%d %H:%M', 'now', 'localtime')); END")
+    if con.execute("SELECT COUNT(*) FROM stock_moves").fetchone()[0]:
+        return
+    # two weeks of past ward use, so days-left has something to work from on a fresh demo
+    rng = random.Random(7)
+    for it in con.execute("SELECT * FROM inventory WHERE on_hand IS NOT NULL").fetchall():
+        daily = max(1, it["reorder_level"] / rng.uniform(5, 11))
+        bal = it["on_hand"]
+        rows = []
+        for back in range(1, 15):
+            for _ in range(rng.choice((1, 2))):
+                use = max(1, round(daily / 1.5 * rng.uniform(0.5, 1.4)))
+                ts = now() - timedelta(days=back, hours=rng.randint(0, 20))
+                rows.append((it["id"], -use, ts))
+        rows.sort(key=lambda r: r[2], reverse=True)
+        for item_id, delta, ts in rows:  # walk back from today's balance
+            con.execute("INSERT INTO stock_moves (item_id, delta, balance, ts) VALUES (?,?,?,?)", (item_id, delta, bal, iso(ts)))
+            bal -= delta
+
+
 def ensure_catalog(con):
     """Add patient prices to older databases and upsert every catalogue item by name."""
     have = {r[1] for r in con.execute("PRAGMA table_info(inventory)")}
@@ -499,6 +525,7 @@ def seed(con, rng=None):
 
     # inventory: the full product and service catalogue, then what patients have already used
     ensure_catalog(con)
+    ensure_stock_moves(con)
     ensure_packages(con)
     seed_usage(con, rng)
 
@@ -528,6 +555,7 @@ def init(reset=False):
         ensure_catalog(con)
         ensure_packages(con)
         ensure_beds(con)
+        ensure_stock_moves(con)
         con.commit()
     con.close()
 

@@ -554,25 +554,144 @@ def shift_set():
     return redirect(request.form.get("next") or url_for("staffing"))
 
 
+def stock_state(con):
+    """Stock levels plus how fast each item is used, from the last 14 days of movements."""
+    since = iso(now() - timedelta(days=14))
+    used = {r["item_id"]: r["u"] for r in con.execute(
+        "SELECT item_id, -SUM(delta) u FROM stock_moves WHERE delta < 0 AND ts >= ? GROUP BY item_id", (since,))}
+    spark = defaultdict(lambda: [0] * 14)
+    for r in con.execute("SELECT item_id, ts, -delta u FROM stock_moves WHERE delta < 0 AND ts >= ?", (since,)):
+        i = (date.today() - datetime.fromisoformat(r["ts"]).date()).days
+        if 0 <= i < 14:
+            spark[r["item_id"]][13 - i] += r["u"]
+    incoming = {r["item_id"]: r["q"] for r in con.execute(
+        "SELECT item_id, SUM(qty) q FROM purchase_orders WHERE status IN ('ordered','pending approval') GROUP BY item_id")}
+    items = []
+    for it in con.execute("SELECT * FROM inventory WHERE on_hand IS NOT NULL ORDER BY item").fetchall():
+        i = dict(it)
+        i["daily"] = round((used.get(it["id"]) or 0) / 14, 1)
+        i["days"] = int(it["on_hand"] / i["daily"]) if i["daily"] else None
+        i["incoming"] = incoming.get(it["id"], 0)
+        i["spark"] = spark[it["id"]]
+        if it["on_hand"] == 0:
+            i["state"] = "out"
+        elif it["on_hand"] < it["reorder_level"]:
+            i["state"] = "low"
+        elif i["days"] is not None and i["days"] <= 10:
+            i["state"] = "soon"
+        else:
+            i["state"] = "ok"
+        i["runs_out"] = (date.today() + timedelta(days=i["days"])) if i["days"] is not None else None
+        items.append(i)
+    rank = {"out": 0, "low": 1, "soon": 2, "ok": 3}
+    items.sort(key=lambda i: (rank[i["state"]], i["days"] if i["days"] is not None else 9999))
+    pos = con.execute("SELECT po.*, i.item, i.unit, i.supplier, i.controlled FROM purchase_orders po JOIN inventory i ON i.id=po.item_id "
+                      "ORDER BY CASE po.status WHEN 'pending approval' THEN 0 WHEN 'ordered' THEN 1 ELSE 2 END, po.id DESC LIMIT 30").fetchall()
+    totals = {"low": sum(i["state"] in ("out", "low") for i in items),
+              "soon": sum(i["state"] == "soon" for i in items),
+              "waiting": sum(p["status"] == "pending approval" for p in pos),
+              "ordered": sum(p["status"] == "ordered" for p in pos),
+              "value": sum(i["on_hand"] * (i["unit_cost"] or 0) for i in items)}
+    cats = sorted({i["category"] for i in items})
+    return dict(items=items, pos=pos, totals=totals, cats=cats)
+
+
 @app.route("/supplies")
 def supplies():
     con = db.connect()
-    items = con.execute("SELECT * FROM inventory WHERE on_hand IS NOT NULL ORDER BY CAST(on_hand AS REAL)/reorder_level, item").fetchall()
-    pos = con.execute("SELECT po.*, i.item, i.supplier FROM purchase_orders po JOIN inventory i ON i.id=po.item_id "
-                      "ORDER BY po.id DESC LIMIT 20").fetchall()
+    st = stock_state(con)
+    st["wards"] = con.execute("SELECT * FROM wards").fetchall()
+    st["moves"] = {}
+    for r in con.execute("SELECT * FROM stock_moves WHERE ts >= ? ORDER BY ts DESC, id DESC", (iso(now() - timedelta(days=7)),)):
+        lst = st["moves"].setdefault(r["item_id"], [])
+        if len(lst) < 6:
+            lst.append({"delta": r["delta"], "balance": r["balance"], "ts": r["ts"]})
     con.close()
-    return render_template("supplies.html", items=items, pos=pos)
+    return render_template("supplies.html", **st)
 
 
 @app.post("/supplies/<int:item_id>/use")
 def use_stock(item_id):
     con = db.connect()
-    qty = max(1, int(request.form.get("qty", 1)))
-    db.write(con, actor(), "UPDATE inventory SET on_hand=MAX(0, on_hand-?) WHERE id=?", (qty, item_id))
-    db.log(con, actor(), "issued", "inventory", item_id, f"{qty} issued to ward")
+    it = con.execute("SELECT * FROM inventory WHERE id=?", (item_id,)).fetchone()
+    qty = max(1, request.form.get("qty", 1, type=int) or 1)
+    ward = con.execute("SELECT name FROM wards WHERE id=?", (request.form.get("ward_id", type=int),)).fetchone()
+    to = ward["name"] if ward else "ward"
+    if not it or it["on_hand"] is None:
+        con.close()
+        return back("supplies")
+    if qty > it["on_hand"]:
+        con.close()
+        flash(f"Only {it['on_hand']} {it['unit']} of {it['item']} left. Nothing issued")
+        return back("supplies")
+    db.write(con, actor(), "UPDATE inventory SET on_hand=on_hand-? WHERE id=?", (qty, item_id))
+    db.log(con, actor(), "issued", "inventory", item_id, f"{qty} {it['unit']} of {it['item']} to {to}")
     con.commit()
     con.close()
-    flash(f"Issued {qty}")
+    left = it["on_hand"] - qty
+    flash(f"Issued {qty} {it['unit']} of {it['item']} to {to}. {left} left" + (", below reorder point" if left < it["reorder_level"] else ""))
+    return back("supplies")
+
+
+@app.post("/supplies/<int:item_id>/order")
+def order_stock(item_id):
+    """Staff place an order by hand. Controlled drugs and big orders still need sign-off."""
+    con = db.connect()
+    it = con.execute("SELECT * FROM inventory WHERE id=?", (item_id,)).fetchone()
+    qty = max(1, request.form.get("qty", type=int) or it["reorder_qty"])
+    total = qty * it["unit_cost"]
+    limit = AGENTS["inventory"].APPROVAL_LIMIT
+    needs_ok = bool(it["controlled"]) or total > limit
+    who = actor()
+    cur = db.write(con, who, "INSERT INTO purchase_orders (item_id, qty, total, status, created_by, created_at) VALUES (?,?,?,?,?,?)",
+                   (item_id, qty, total, "pending approval" if needs_ok else "ordered", who, iso(now())))
+    if needs_ok:
+        why = "controlled drug" if it["controlled"] else f"over the {money(limit)} auto-approve limit"
+        db.raise_exception(con, who, "po_approval", f"Approve order: {qty} × {it['item']}",
+                           f"{money(total)} from {it['supplier']}. Needs sign-off because it is a {why}. On hand {it['on_hand']}.",
+                           {"type": "po", "po_id": cur.lastrowid})
+    db.log(con, who, "drafted" if needs_ok else "ordered", "purchase_orders", cur.lastrowid, f"{qty} × {it['item']} ({money(total)})")
+    con.commit()
+    con.close()
+    flash(f"Order for {qty} {it['unit']} of {it['item']} " + ("is waiting for sign-off" if needs_ok else f"placed with {it['supplier']}"))
+    return back("supplies")
+
+
+@app.post("/supplies/<int:item_id>/count")
+def count_stock(item_id):
+    """Stock take: set on_hand to what was physically counted."""
+    con = db.connect()
+    it = con.execute("SELECT * FROM inventory WHERE id=?", (item_id,)).fetchone()
+    n = request.form.get("counted", type=int)
+    if it and n is not None and n >= 0 and n != it["on_hand"]:
+        db.write(con, actor(), "UPDATE inventory SET on_hand=? WHERE id=?", (n, item_id))
+        diff = n - it["on_hand"]
+        db.log(con, actor(), "counted", "inventory", item_id, f"{it['item']}: system {it['on_hand']}, counted {n} ({diff:+d})")
+        con.commit()
+        flash(f"{it['item']} corrected to {n} ({diff:+d} against the system)")
+    else:
+        flash("Count matches the system, nothing changed")
+    con.close()
+    return back("supplies")
+
+
+@app.post("/po/<int:po_id>/<any(approve, reject):decision>")
+def decide_po(po_id, decision):
+    con = db.connect()
+    exc = next((e for e in con.execute("SELECT * FROM exceptions WHERE kind='po_approval' AND status='open'").fetchall()
+                if json.loads(e["action"] or "{}").get("po_id") == po_id), None)
+    if exc:
+        msg = resolve(con, exc["id"], decision, actor())
+    else:
+        po = con.execute("SELECT * FROM purchase_orders WHERE id=? AND status='pending approval'", (po_id,)).fetchone()
+        msg = "Order already decided"
+        if po:
+            db.write(con, actor(), "UPDATE purchase_orders SET status=? WHERE id=?", ("ordered" if decision == "approve" else "rejected", po_id))
+            db.log(con, actor(), "approved" if decision == "approve" else "rejected", "purchase_orders", po_id, "")
+            msg = "Order " + ("approved" if decision == "approve" else "rejected")
+    con.commit()
+    con.close()
+    flash(msg)
     return back("supplies")
 
 
