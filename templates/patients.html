@@ -4,29 +4,45 @@
 <div class="page-head">
   <div>
     <h1>Patients</h1>
-    <p class="sub">Admin record for each patient: stay, visits, bills, payments and messages. Admitted patients first.</p>
+    <p class="sub">Every patient's profile: where they are now, what they owe, and when their cover runs out. Tap a row to open the profile.</p>
   </div>
   <form class="search" method="get" role="search">
     {{ ui.icon('search') }}
-    <input name="q" value="{{ q }}" placeholder="Name, record number or phone" aria-label="Search patients">
+    <input type="hidden" name="view" value="{{ view }}">
+    <input name="q" value="{{ q }}" placeholder="Name, record, phone or district" aria-label="Search patients">
   </form>
+</div>
+
+<div class="tabs filter-tabs">
+  {% for key, label in [('all', 'All'), ('admitted', 'Admitted'), ('due', 'Balance due'), ('cover', 'Cover expiring or expired')] %}
+  <a href="{{ url_for('patients', view=key, q=q or None) }}" class="{{ 'on' if view == key }}">{{ label }} <span class="mono muted">{{ counts[key] }}</span></a>
+  {% endfor %}
 </div>
 
 <section class="card">
   {% if rows %}
-  <table class="stack-sm">
-    <tr><th>Patient</th><th>Age</th><th>Payer</th><th>Bed</th><th class="num">Bills</th><th class="num">Balance due</th></tr>
+  <div class="plist">
     {% for r in rows %}
-    <tr>
-      <td data-l="Patient">{{ ui.who(r.name, r.mrn) }}</td>
-      <td data-l="Age" class="mono">{{ ((today - (r.dob|todate)).days // 365) }}</td>
-      <td data-l="Payer" class="secondary">{{ r.payer }}{% if r.coverage_status == 'expired' %} <span class="status"><span class="dot bad"></span>expired</span>{% endif %}</td>
-      <td data-l="Bed">{% if r.bed %}<span class="mono">{{ r.bed }}</span>{% else %}<span class="muted">Not admitted</span>{% endif %}</td>
-      <td data-l="Bills" class="num mono">{{ r.bills }}</td>
-      <td data-l="Balance due" class="num mono {{ 'neg' if r.balance > 0 }}">{{ r.balance|money if r.balance > 0 else '–' }}</td>
-    </tr>
+    <a class="prow" href="{{ url_for('patient', pid=r.id) }}">
+      <span class="av {{ 'av-f' if r.gender == 'Female' else '' }}">{{ r.name|initials }}</span>
+      <div class="pr-main">
+        <div class="pr-name">{{ r.name }} {{ ui.band(r.mrn) }}</div>
+        <div class="pr-sub">{{ r.gender }}, {{ ((today - (r.dob|todate)).days // 365) }} · {{ r.district }} · {{ r.payer }}</div>
+      </div>
+      <div class="pr-state">
+        {% if r.bed %}<span class="chip chip-admitted"><span class="dot"></span>Bed {{ r.bed }}</span>
+        {% elif r.next_visit %}<span class="chip chip-visit"><span class="dot"></span>{{ r.next_visit|dt('%a %d %b, %H:%M') }}</span>
+        {% else %}<span class="chip"><span class="dot"></span>No upcoming visit</span>{% endif %}
+      </div>
+      <div class="pr-flags">
+        {% if r.cover_days is not none and r.cover_days < 0 %}<span class="status"><span class="dot bad"></span>Cover expired</span>
+        {% elif r.cover_days is not none and r.cover_days <= 30 %}<span class="status"><span class="dot warn"></span>Cover ends in {{ r.cover_days }}d</span>{% endif %}
+        {% if not r.emergency_phone %}<span class="status"><span class="dot warn"></span>No emergency contact</span>{% endif %}
+      </div>
+      <div class="pr-money mono {{ 'neg' if r.balance > 0 }}">{{ r.balance|money if r.balance > 0 else '' }}</div>
+    </a>
     {% endfor %}
-  </table>
-  {% else %}<div class="empty">No patient matches "{{ q }}"</div>{% endif %}
+  </div>
+  {% else %}<div class="empty">No patient matches this filter{% if q %} and "{{ q }}"{% endif %}</div>{% endif %}
 </section>
 {% endblock %}

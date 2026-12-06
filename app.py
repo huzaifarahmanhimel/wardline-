@@ -471,21 +471,53 @@ def bill_detail(con, cid):
             "state": "Paid" if balance == 0 and c["patient_share"] > 0 else ("Part paid" if paid else "Unpaid")}
 
 
+def patient_status(con, p):
+    bed = con.execute("SELECT b.label, w.name ward FROM beds b JOIN wards w ON w.id=b.ward_id WHERE b.patient_id=?", (p["id"],)).fetchone()
+    if bed:
+        return {"key": "admitted", "label": f"Admitted · {bed['label']}", "ward": bed["ward"]}
+    waiting = con.execute("SELECT 1 FROM bed_requests WHERE patient_id=? AND status='waiting'", (p["id"],)).fetchone()
+    if waiting:
+        return {"key": "waiting", "label": "Waiting for a bed"}
+    nxt = con.execute("SELECT start FROM appointments WHERE patient_id=? AND status IN ('booked','checked in') AND start>=? "
+                      "ORDER BY start LIMIT 1", (p["id"], iso(now() - timedelta(hours=2)))).fetchone()
+    if nxt:
+        return {"key": "visit", "label": f"Visit {datetime.fromisoformat(nxt['start']):%a %d %b, %H:%M}"}
+    return {"key": "none", "label": "No upcoming visit"}
+
+
+def cover_days(p):
+    if not p["coverage_until"]:
+        return None
+    return (date.fromisoformat(p["coverage_until"]) - date.today()).days
+
+
 @app.route("/patients")
 def patients():
     con = db.connect()
     q = (request.args.get("q") or "").strip()
+    view = request.args.get("view", "all")
     sql = ("SELECT p.*, (SELECT COUNT(*) FROM claims c WHERE c.patient_id=p.id) bills, "
            "(SELECT COALESCE(SUM(c.patient_share),0) FROM claims c WHERE c.patient_id=p.id) - "
            "(SELECT COALESCE(SUM(y.amount),0) FROM payments y WHERE y.patient_id=p.id) balance, "
-           "(SELECT b.label FROM beds b WHERE b.patient_id=p.id) bed FROM patients p")
-    args = ()
+           "(SELECT b.label FROM beds b WHERE b.patient_id=p.id) bed, "
+           "(SELECT MIN(a.start) FROM appointments a WHERE a.patient_id=p.id AND a.status='booked' AND a.start>=?) next_visit "
+           "FROM patients p")
+    args = [iso(now())]
     if q:
-        sql += " WHERE p.name LIKE ? OR p.mrn LIKE ? OR p.phone LIKE ?"
-        args = (f"%{q}%",) * 3
-    rows = con.execute(sql + " ORDER BY (bed IS NULL), p.name", args).fetchall()
+        sql += " WHERE p.name LIKE ? OR p.mrn LIKE ? OR p.phone LIKE ? OR p.district LIKE ?"
+        args += [f"%{q}%"] * 4
+    rows = [dict(r, cover_days=cover_days(r)) for r in con.execute(sql + " ORDER BY (bed IS NULL), p.name", args)]
     con.close()
-    return render_template("patients.html", rows=rows, q=q)
+    counts = {"all": len(rows), "admitted": sum(1 for r in rows if r["bed"]),
+              "due": sum(1 for r in rows if r["balance"] > 0),
+              "cover": sum(1 for r in rows if r["cover_days"] is not None and r["cover_days"] <= 30)}
+    if view == "admitted":
+        rows = [r for r in rows if r["bed"]]
+    elif view == "due":
+        rows = [r for r in rows if r["balance"] > 0]
+    elif view == "cover":
+        rows = sorted([r for r in rows if r["cover_days"] is not None and r["cover_days"] <= 30], key=lambda r: r["cover_days"])
+    return render_template("patients.html", rows=rows, q=q, view=view, counts=counts)
 
 
 @app.route("/patients/mrn/<mrn>")
@@ -494,6 +526,90 @@ def patient_by_mrn(mrn):
     p = con.execute("SELECT id FROM patients WHERE mrn=?", (mrn,)).fetchone()
     con.close()
     return redirect(url_for("patient", pid=p["id"])) if p else redirect(url_for("patients", q=mrn))
+
+
+def journey(con, p, bills, pays):
+    """Every admin touchpoint for this patient, newest first."""
+    ev = [{"t": p["registered_at"] + " 09:00", "kind": "start", "title": "Registered at the hospital", "sub": f"Record {p['mrn']}"}]
+    for a in con.execute("SELECT a.*, pr.clinic, pr.name prov FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
+                         "WHERE a.patient_id=?", (p["id"],)):
+        state = {"booked": "Booked", "checked in": "Checked in", "completed": "Seen", "billed": "Seen",
+                 "no-show": "Missed", "cancelled": "Cancelled"}.get(a["status"], a["status"])
+        ev.append({"t": a["start"], "kind": "miss" if a["status"] == "no-show" else "visit",
+                   "title": f"{a['clinic']} visit · {state}", "sub": a["prov"], "future": a["start"] > iso(now())})
+    for s in con.execute("SELECT a.*, b.label bed, w.name ward FROM admissions a JOIN beds b ON b.id=a.bed_id "
+                         "JOIN wards w ON w.id=b.ward_id WHERE a.patient_id=?", (p["id"],)):
+        ev.append({"t": s["admitted_at"], "kind": "stay", "title": f"Admitted to {s['ward']}", "sub": f"Bed {s['bed']}"})
+        if s["discharged_at"]:
+            ev.append({"t": s["discharged_at"], "kind": "stay", "title": "Discharged", "sub": "Bed sent for cleaning"})
+    for b in bills:
+        ev.append({"t": b["c"]["created_at"], "kind": "bill", "title": f"Bill CL-{b['c']['id']:04d} · {money(b['c']['total'])}",
+                   "sub": f"Insurer {money(b['c']['payer_share'])}, patient {money(b['c']['patient_share'])}"})
+    for y in pays:
+        ev.append({"t": y["created_at"], "kind": "pay", "title": f"Paid {money(y['amount'])}", "sub": f"{y['method']} · RC-{y['id']:04d}"})
+    for m in con.execute("SELECT * FROM messages WHERE patient_id=? AND (direction='in' OR kind IN ('discharge pack','AI reply','reply','survey'))",
+                         (p["id"],)):
+        if m["direction"] == "in":
+            ev.append({"t": m["created_at"], "kind": "msg", "title": "Sent a message", "sub": m["body"][:70]})
+        else:
+            ev.append({"t": m["send_at"] or m["created_at"], "kind": "msg", "title": m["kind"].capitalize(), "sub": m["body"][:70],
+                       "future": (m["send_at"] or "") > iso(now())})
+    ev.sort(key=lambda e: e["t"], reverse=True)
+    return ev
+
+
+def next_actions(con, p, totals, status, stay):
+    """What a staff member should do next for this patient, most urgent first."""
+    acts = []
+    if totals["balance"] > 0:
+        acts.append({"tone": "bad", "title": f"Collect {money(totals['balance'])}", "sub": "Balance due on bills below", "href": "#bills"})
+    days = cover_days(p)
+    if p["coverage_status"] == "expired":
+        acts.append({"tone": "bad", "title": "Insurance expired", "sub": "Ask to renew, or bill the patient directly"})
+    elif days is not None and days <= 30:
+        acts.append({"tone": "warn", "title": f"Cover ends in {days} days", "sub": f"Remind about renewing {p['payer']}"})
+    if stay and stay["status"] == "admitted" and stay["expected_discharge"] <= date.today().isoformat():
+        acts.append({"tone": "accent", "title": "Due out today", "sub": "Discharge needs clinician sign-off on the Beds page", "href": url_for("beds")})
+    nxt = con.execute("SELECT a.*, pr.clinic FROM appointments a JOIN providers pr ON pr.id=a.provider_id WHERE a.patient_id=? "
+                      "AND a.status='booked' AND a.start>=? ORDER BY a.start LIMIT 1", (p["id"], iso(now()))).fetchone()
+    if nxt and nxt["start"] <= iso(now() + timedelta(hours=48)):
+        acts.append({"tone": "ok" if nxt["reminded"] else "warn",
+                     "title": f"{nxt['clinic']} {datetime.fromisoformat(nxt['start']):%a %H:%M}",
+                     "sub": "Reminder sent" if nxt["reminded"] else "Reminder not sent yet, run Scheduling"})
+    open_items = con.execute("SELECT COUNT(*) c FROM exceptions WHERE status='open' AND summary LIKE ?", (f"%{p['name']}%",)).fetchone()["c"]
+    if open_items:
+        acts.append({"tone": "warn", "title": f"{open_items} {'item needs' if open_items == 1 else 'items need'} a person",
+                     "sub": "Open in Needs a person", "href": url_for("exceptions")})
+    if not p["emergency_phone"]:
+        acts.append({"tone": "warn", "title": "No emergency contact", "sub": "Add one before the next visit", "href": url_for("patient_edit", pid=p["id"])})
+    return acts
+
+
+def reliability(con, pid):
+    rows = con.execute("SELECT status FROM appointments WHERE patient_id=? AND start<?", (pid, iso(now()))).fetchall()
+    kept = sum(r["status"] in ("completed", "billed", "checked in") for r in rows)
+    missed = sum(r["status"] == "no-show" for r in rows)
+    total = kept + missed
+    return {"kept": kept, "missed": missed, "pct": round(kept / total * 100) if total else None}
+
+
+def spend_breakdown(bills):
+    groups = {}
+    for b in bills:
+        for l in b["lines"]:
+            key = ("Bed days" if l["code"].startswith("BED") else "Nursing" if l["code"].startswith("NUR")
+                   else "Consultations" if l["code"].startswith("OPD") else "Admin and records")
+            groups[key] = groups.get(key, 0) + l["line_total"]
+    total = sum(groups.values()) or 1
+    return [{"name": k, "amount": v, "pct": round(v / total * 100, 1)} for k, v in sorted(groups.items(), key=lambda x: -x[1])]
+
+
+def qr_svg(url):
+    try:
+        import segno
+        return segno.make(url, error="m").svg_inline(scale=3, dark="#141415", light="#ffffff", border=2)
+    except Exception:
+        return ""
 
 
 @app.route("/patients/<int:pid>")
@@ -508,14 +624,54 @@ def patient(pid):
                        "JOIN wards w ON w.id=b.ward_id WHERE a.patient_id=? ORDER BY a.id DESC LIMIT 1", (pid,)).fetchone()
     bills = [bill_detail(con, r["id"]) for r in con.execute("SELECT id FROM claims WHERE patient_id=? ORDER BY id DESC", (pid,))]
     pays = con.execute("SELECT y.*, 'CL-' || printf('%04d', y.claim_id) bill FROM payments y WHERE y.patient_id=? ORDER BY y.id DESC", (pid,)).fetchall()
-    visits = con.execute("SELECT a.*, pr.name prov, pr.clinic FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
-                         "WHERE a.patient_id=? ORDER BY a.start DESC LIMIT 8", (pid,)).fetchall()
-    msgs = con.execute("SELECT * FROM messages WHERE patient_id=? ORDER BY id DESC LIMIT 6", (pid,)).fetchall()
-    con.close()
+    msgs = con.execute("SELECT * FROM messages WHERE patient_id=? ORDER BY id DESC LIMIT 8", (pid,)).fetchall()
     totals = {"billed": sum(b["c"]["total"] for b in bills), "insurer": sum(b["c"]["payer_share"] for b in bills),
               "paid": sum(b["paid"] for b in bills), "balance": sum(b["balance"] for b in bills)}
-    return render_template("patient.html", p=p, age=age(p["dob"]), stay=stay, bills=bills, pays=pays, visits=visits,
-                           msgs=msgs, totals=totals, methods=PAY_METHODS)
+    status = patient_status(con, p)
+    ctx = dict(p=p, age=age(p["dob"]), stay=stay, bills=bills, pays=pays, msgs=msgs, totals=totals, methods=PAY_METHODS,
+               status=status, journey=journey(con, p, bills, pays), actions=next_actions(con, p, totals, status, stay),
+               rel=reliability(con, pid), spend=spend_breakdown(bills), cover=cover_days(p),
+               qr=qr_svg(url_for("patient", pid=pid, _external=True)),
+               member_years=round((date.today() - date.fromisoformat(p["registered_at"])).days / 365, 1))
+    con.close()
+    return render_template("patient.html", **ctx)
+
+
+PROFILE_FIELDS = ["phone", "gender", "district", "address", "language", "channel", "emergency_name", "emergency_relation",
+                  "emergency_phone", "admin_note"]
+
+
+@app.route("/patients/<int:pid>/edit", methods=["GET", "POST"])
+def patient_edit(pid):
+    con = db.connect()
+    p = con.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return redirect(url_for("patients"))
+    if request.method == "POST":
+        vals = {f: " ".join((request.form.get(f) or "").split())[:160] or None for f in PROFILE_FIELDS}
+        changed = [f.replace("_", " ") for f in PROFILE_FIELDS if (vals[f] or None) != (p[f] or None)]
+        db.write(con, actor(), "UPDATE patients SET " + ", ".join(f"{f}=?" for f in PROFILE_FIELDS) + " WHERE id=?",
+                 [vals[f] for f in PROFILE_FIELDS] + [pid])
+        if changed:
+            db.log(con, actor(), "updated profile", "patients", pid, f"{p['name']}: {', '.join(changed)}")
+        con.commit()
+        con.close()
+        flash("Profile saved" if changed else "Nothing changed")
+        return redirect(url_for("patient", pid=pid))
+    con.close()
+    return render_template("patient_edit.html", p=p, relations=db.RELATIONS, districts=sorted(set(db.DISTRICTS)))
+
+
+@app.route("/patients/<int:pid>/card")
+def patient_card(pid):
+    con = db.connect()
+    p = con.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone()
+    con.close()
+    if not p:
+        return redirect(url_for("patients"))
+    return render_template("print_card.html", p=p, age=age(p["dob"]), hospital=HOSPITAL,
+                           qr=qr_svg(url_for("patient", pid=pid, _external=True)))
 
 
 @app.post("/bills/<int:cid>/pay")

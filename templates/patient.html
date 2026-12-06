@@ -1,37 +1,126 @@
 {% extends "base.html" %}
-{% block title %}{{ p.name }}{% endblock %}
+{% block title %}{{ p.name }}<script>{ const c = document.querySelector('.chat'); if (c) c.scrollTop = c.scrollHeight; }</script>
+{% endblock %}
 {% block content %}
-<div class="patient-head card">
-  <span class="av av-lg">{{ p.name|initials }}</span>
-  <div class="ph-main">
-    <h1>{{ p.name }}</h1>
-    <div class="ph-meta">
-      {{ ui.band(p.mrn) }}
-      <span>{{ age }} years</span>
-      <span class="mono">{{ p.phone[:5] }}••••{{ p.phone[-2:] }}</span>
-      <span>{{ p.payer }}{% if p.policy_no %} · <span class="mono">{{ p.policy_no }}</span>{% endif %}</span>
-      {% if p.payer != 'Self-pay' %}
-      <span class="status"><span class="dot {{ 'ok' if p.coverage_status == 'active' else 'bad' }}"></span>Cover {{ p.coverage_status }}{% if p.coverage_status == 'active' %}, {{ p.coverage_pct }}%{% endif %}</span>
-      {% endif %}
+{# ---------- 1. Profile hero with the digital wristband #}
+<section class="card hero">
+  <div class="hero-who">
+    <span class="av av-lg {{ 'av-f' if p.gender == 'Female' else '' }}">{{ p.name|initials }}</span>
+    <div class="hero-text">
+      <h1>{{ p.name }}</h1>
+      <div class="chips">
+        <span class="chip chip-{{ status.key }}"><span class="dot"></span>{{ status.label }}</span>
+        <span class="chip">{{ p.gender }}, {{ age }}</span>
+        <span class="chip">{{ p.language }} speaker</span>
+        <span class="chip">{{ ui.icon('pin') }}{{ p.district }}</span>
+      </div>
+      <div class="muted hero-since">Patient since {{ p.registered_at|dt('%B %Y') }} · {{ member_years }} {{ 'year' if member_years == 1 else 'years' }} with the hospital</div>
     </div>
   </div>
-  <div class="row-actions ph-actions">
-    <a class="btn" href="{{ url_for('statement', pid=p.id) }}" target="_blank">{{ ui.icon('printer') }}Billing statement</a>
-    <a class="btn quiet" href="{{ url_for('patients') }}">All patients</a>
-  </div>
-</div>
 
-<div class="stats">
-  <div class="card stat"><div class="label">Total billed</div><div class="figure num">{{ totals.billed|money }}</div><div class="note">{{ bills|length }} {{ 'bill' if bills|length == 1 else 'bills' }}</div></div>
-  <div class="card stat"><div class="label">Covered by insurer</div><div class="figure num">{{ totals.insurer|money }}</div><div class="note">{{ p.payer }}</div></div>
-  <div class="card stat"><div class="label">Paid by patient</div><div class="figure num">{{ totals.paid|money }}</div><div class="note">{{ pays|length }} {{ 'payment' if pays|length == 1 else 'payments' }}</div></div>
-  <div class="card stat {{ 'lead' if totals.balance > 0 }}"><div class="label">Balance due</div><div class="figure num">{{ totals.balance|money }}</div><div class="note">{{ 'Nothing owed' if totals.balance == 0 else 'Collect at the cash counter' }}</div></div>
+  <div class="wristband" aria-label="Digital wristband">
+    <div class="wb-strip">
+      <div class="wb-info">
+        <div class="wb-name">{{ p.name }}</div>
+        <div class="wb-row mono">MRN {{ p.mrn }} · DOB {{ p.dob|dt('%d %b %Y') }}</div>
+        <div class="wb-row mono">{{ p.payer }}</div>
+      </div>
+      <div class="wb-qr">{{ qr|safe }}</div>
+    </div>
+    <div class="row-actions wb-actions">
+      <a class="btn small" href="{{ url_for('patient_card', pid=p.id) }}" target="_blank">{{ ui.icon('idcard') }}Patient card</a>
+      <a class="btn small" href="{{ url_for('patient_edit', pid=p.id) }}">{{ ui.icon('pencil') }}Edit profile</a>
+      <a class="btn small" href="{{ url_for('statement', pid=p.id) }}" target="_blank">{{ ui.icon('printer') }}Statement</a>
+    </div>
+  </div>
+</section>
+
+{# ---------- 2. Next best actions #}
+<section class="next">
+  <div class="next-head"><h2>Next for this patient</h2><span class="mono muted">{{ actions|length }}</span></div>
+  {% if actions %}
+  <div class="next-row">
+    {% for a in actions %}
+    <{{ 'a' if a.href else 'div' }} class="next-card tone-{{ a.tone }}" {% if a.href %}href="{{ a.href }}"{% endif %}>
+      <span class="dot {{ a.tone }}"></span>
+      <div><div class="nc-title">{{ a.title }}</div><div class="nc-sub">{{ a.sub }}</div></div>
+    </{{ 'a' if a.href else 'div' }}>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="next-card tone-ok"><span class="dot ok"></span><div><div class="nc-title">All clear</div><div class="nc-sub">Nothing to collect, renew or follow up</div></div></div>
+  {% endif %}
+</section>
+
+{# ---------- 3. Details #}
+<div class="facts">
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('phone') }}<h2>Contact</h2></div>
+    <dl class="kv">
+      <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ p.phone }}">{{ p.phone }}</a></dd>
+      <dt>Reach by</dt><dd>{{ p.channel }} in {{ p.language }}</dd>
+      <dt>Address</dt><dd>{{ p.address }}</dd>
+    </dl>
+  </section>
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('users') }}<h2>Emergency contact</h2></div>
+    {% if p.emergency_phone %}
+    <dl class="kv">
+      <dt>Name</dt><dd>{{ p.emergency_name }}</dd>
+      <dt>Relation</dt><dd>{{ p.emergency_relation }}</dd>
+      <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ p.emergency_phone }}">{{ p.emergency_phone }}</a></dd>
+    </dl>
+    {% else %}<p class="muted" style="margin:0">None on file. <a class="go-link" href="{{ url_for('patient_edit', pid=p.id) }}">Add one</a></p>{% endif %}
+  </section>
+  <section class="card fact">
+    <div class="fact-head">{{ ui.icon('shield') }}<h2>Insurance</h2></div>
+    {% if p.payer == 'Self-pay' %}
+      <p style="margin:0">Self-pay</p><p class="muted" style="margin:4px 0 0;font-size:13px">Pays every bill in full. No cover on file.</p>
+    {% else %}
+      <div>{{ p.payer }} · <span class="mono">{{ p.policy_no }}</span></div>
+      {% set cv = p.coverage_pct if p.coverage_status == 'active' else 0 %}
+      <div class="cover">
+        <div class="cover-bar"><b style="width:{{ cv }}%"></b></div>
+        <div class="cover-legend"><span>{{ cv }}% covered</span><span class="muted">patient pays {{ 100 - cv }}%</span></div>
+      </div>
+      {% if cover is not none %}
+      <div class="status" style="margin-top:8px"><span class="dot {{ 'bad' if cover < 0 else ('warn' if cover <= 30 else 'ok') }}"></span>
+        {% if cover < 0 %}Expired {{ -cover }} days ago{% elif cover == 0 %}Ends today{% else %}Valid until {{ p.coverage_until|dt('%d %b %Y') }} · {{ cover }} days left{% endif %}</div>
+      {% endif %}
+    {% endif %}
+  </section>
 </div>
 
 <div class="split">
   <div class="stack">
+    {# ---------- 4. Journey timeline #}
     <section class="card">
+      <div class="card-head"><h2>Patient journey</h2><span class="mono muted">{{ journey|length }} touchpoints</span></div>
+      <ol class="journey">
+        {% for e in journey[:16] %}
+        <li class="j-{{ e.kind }} {{ 'j-future' if e.future }}">
+          <span class="j-dot"></span>
+          <div class="j-body">
+            <div class="j-title">{{ e.title }}{% if e.future %} <span class="tag">Upcoming</span>{% endif %}</div>
+            <div class="j-sub">{{ e.sub }}</div>
+          </div>
+          <time class="mono">{{ e.t|dt('%d %b %Y') }}</time>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if journey|length > 16 %}<div class="muted" style="padding:0 20px 16px;font-size:12px">{{ journey|length - 16 }} earlier touchpoints not shown</div>{% endif %}
+    </section>
+
+    {# ---------- 5. Bills #}
+    <section class="card" id="bills">
       <div class="card-head"><h2>Bills and breakdown</h2><span class="mono muted">{{ bills|length }}</span></div>
+      {% if spend %}
+      <div class="spend">
+        <div class="spend-label muted">Where the money went</div>
+        <div class="spend-bar">{% for s in spend %}<b class="sp-{{ loop.index }}" style="width:{{ s.pct }}%" title="{{ s.name }} {{ s.amount|money }}"></b>{% endfor %}</div>
+        <div class="spend-legend">{% for s in spend %}<span><i class="sp-{{ loop.index }}"></i>{{ s.name }} <span class="mono muted">{{ s.amount|money }}</span></span>{% endfor %}</div>
+      </div>
+      {% endif %}
       {% for b in bills %}
       <article class="bill">
         <div class="bill-top">
@@ -71,58 +160,63 @@
   </div>
 
   <div class="stack">
+    {# ---------- 6. Money at a glance #}
     <section class="card">
-      <div class="card-head flat"><h2>Current stay</h2></div>
-      <div class="card-body">
-        {% if stay and stay.status == 'admitted' %}
-        <dl class="kv">
-          <dt>Ward</dt><dd>{{ stay.ward }}</dd>
-          <dt>Bed</dt><dd class="mono">{{ stay.bed }}</dd>
-          <dt>Admitted</dt><dd class="mono">{{ stay.admitted_at|dt('%d %b, %H:%M') }}</dd>
-          <dt>Expected out</dt><dd class="mono">{{ stay.expected_discharge|dt('%d %b %Y') }}</dd>
-        </dl>
-        {% else %}<p class="muted" style="margin:0">Not admitted{% if stay %}. Last discharged {{ stay.discharged_at|dt('%d %b %Y') }}{% endif %}.</p>{% endif %}
+      <div class="card-head flat"><h2>Money</h2></div>
+      <div class="money">
+        <div><span class="muted">Billed</span><b class="mono">{{ totals.billed|money }}</b></div>
+        <div><span class="muted">Insurer</span><b class="mono">{{ totals.insurer|money }}</b></div>
+        <div><span class="muted">Paid</span><b class="mono">{{ totals.paid|money }}</b></div>
+        <div class="{{ 'due' if totals.balance }}"><span class="muted">Balance</span><b class="mono">{{ totals.balance|money }}</b></div>
       </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head flat"><h2>Payments</h2></div>
       {% if pays %}
       <ul class="queue">
         {% for y in pays %}
-        <li>
-          <div class="q-top"><span class="mono">RC-{{ '%04d'|format(y.id) }} · {{ y.bill }}</span><span class="mono">{{ y.created_at|dt('%d %b %H:%M') }}</span></div>
-          <div class="pay-row"><span class="q-sum mono">{{ y.amount|money }}</span><span class="muted">{{ y.method }}{% if y.reference %} · {{ y.reference }}{% endif %}</span>
-            <a class="go-link" href="{{ url_for('receipt', pay_id=y.id) }}" target="_blank">Receipt</a></div>
-        </li>
+        <li><div class="pay-row"><span class="mono">{{ y.amount|money }}</span><span class="muted">{{ y.method }} · {{ y.created_at|dt('%d %b') }}</span>
+          <a class="go-link" href="{{ url_for('receipt', pay_id=y.id) }}" target="_blank">Receipt</a></div></li>
         {% endfor %}
       </ul>
-      {% else %}<div class="empty">No payments yet</div>{% endif %}
+      {% endif %}
     </section>
 
+    {# ---------- 7. Visit reliability ring #}
     <section class="card">
-      <div class="card-head flat"><h2>Visits</h2></div>
-      {% if visits %}
-      <ul class="queue">
-        {% for v in visits %}
-        <li><div class="q-top"><span>{{ v.clinic }}</span><span class="mono">{{ v.start|dt('%d %b, %H:%M') }}</span></div>
-          <div class="q-detail">{{ v.prov }} · {{ v.status|capitalize }}</div></li>
-        {% endfor %}
-      </ul>
-      {% else %}<div class="empty">No visits</div>{% endif %}
+      <div class="card-head flat"><h2>Visit reliability</h2></div>
+      <div class="rel">
+        {% set pct = rel.pct if rel.pct is not none else 0 %}
+        <svg viewBox="0 0 64 64" class="ring" aria-hidden="true">
+          <circle cx="32" cy="32" r="27" class="ring-bg"/>
+          <circle cx="32" cy="32" r="27" class="ring-fg {{ 'low' if rel.pct is not none and rel.pct < 70 }}" style="stroke-dasharray:{{ (pct / 100 * 169.6)|round(1) }} 169.6"/>
+        </svg>
+        <div>
+          {% if rel.pct is not none %}
+          <div class="rel-big mono">{{ rel.pct }}%</div>
+          <div class="muted" style="font-size:13px">{{ rel.kept }} kept, {{ rel.missed }} missed.
+            {% if rel.pct >= 90 %}Reliable: safe to book prime slots.{% elif rel.pct >= 70 %}Usually comes.{% else %}Often misses: send an extra reminder.{% endif %}</div>
+          {% else %}<div class="muted" style="font-size:13px">No past visits yet</div>{% endif %}
+        </div>
+      </div>
     </section>
 
+    {# ---------- 8. Conversation #}
     <section class="card">
-      <div class="card-head flat"><h2>Messages</h2></div>
+      <div class="card-head flat"><h2>Conversation</h2><span class="mono muted">{{ p.channel }}</span></div>
       {% if msgs %}
-      <ul class="queue">
-        {% for m in msgs %}
-        <li><div class="q-top"><span>{{ 'From patient' if m.direction == 'in' else m.kind|capitalize }}</span><span class="mono">{{ (m.send_at or m.created_at)|dt('%d %b') }}</span></div>
-          <div class="q-detail">{{ m.body }}</div></li>
+      <div class="chat">
+        {% for m in msgs|reverse %}
+        <div class="bubble-{{ 'in' if m.direction == 'in' else 'out' }}">
+          <div class="b-text">{{ m.body }}</div>
+          <div class="b-meta mono">{{ 'Patient' if m.direction == 'in' else (m.kind|capitalize) }} · {{ (m.send_at or m.created_at)|dt('%d %b %H:%M') }}</div>
+        </div>
         {% endfor %}
-      </ul>
+      </div>
       {% else %}<div class="empty">No messages</div>{% endif %}
     </section>
+
+    {% if p.admin_note %}
+    <section class="card"><div class="card-head flat"><h2>Admin note</h2></div><div class="card-body" style="padding-top:8px">{{ p.admin_note }}</div></section>
+    {% endif %}
   </div>
 </div>
+<script>{ const c = document.querySelector('.chat'); if (c) c.scrollTop = c.scrollHeight; }</script>
 {% endblock %}

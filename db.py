@@ -166,6 +166,46 @@ LAST = ["Rahman", "Hossain", "Akter", "Islam", "Chowdhury", "Ahmed", "Karim", "S
 PAYERS = ["Green Delta Health", "MetLife Bangladesh", "Pragati Life", "Self-pay"]
 
 
+FEMALE = {"Nusrat", "Farzana", "Sadia", "Mehjabin", "Shirin", "Lamia", "Rumana", "Tasnim", "Afroza", "Rehana",
+          "Mitu", "Sumaiya", "Parvin", "Anika", "Ishrat"}
+DISTRICTS = ["Dhaka", "Dhaka", "Dhaka", "Gazipur", "Narayanganj", "Chattogram", "Cumilla", "Mymensingh", "Sylhet",
+             "Rajshahi", "Khulna", "Barishal", "Rangpur", "Bogura"]
+DHAKA_AREAS = ["Dhanmondi", "Mirpur 10", "Mohammadpur", "Uttara Sector 7", "Banani", "Bashundhara R/A", "Old Dhaka", "Malibagh"]
+RELATIONS = ["Mother", "Father", "Spouse", "Brother", "Sister", "Son", "Daughter"]
+PATIENT_EXTRA = [("gender", "TEXT"), ("district", "TEXT"), ("address", "TEXT"), ("language", "TEXT"), ("channel", "TEXT"),
+                 ("emergency_name", "TEXT"), ("emergency_relation", "TEXT"), ("emergency_phone", "TEXT"),
+                 ("coverage_until", "TEXT"), ("registered_at", "TEXT"), ("admin_note", "TEXT")]
+
+
+def ensure_patient_profile(con, rng=None):
+    """Add the profile columns to older databases and fill demo values where they are empty."""
+    rng = rng or random.Random(11)
+    have = {r[1] for r in con.execute("PRAGMA table_info(patients)")}
+    for col, typ in PATIENT_EXTRA:
+        if col not in have:
+            con.execute(f"ALTER TABLE patients ADD COLUMN {col} {typ}")
+    today = date.today()
+    for p in con.execute("SELECT * FROM patients WHERE registered_at IS NULL").fetchall():
+        district = rng.choice(DISTRICTS)
+        address = (f"House {rng.randint(2, 88)}, Road {rng.randint(1, 27)}, {rng.choice(DHAKA_AREAS)}, Dhaka"
+                   if district == "Dhaka" else f"Ward {rng.randint(1, 30)}, {district} Sadar, {district}")
+        if p["coverage_status"] == "active":
+            until = (today + timedelta(days=rng.choice([9, 18, 27] + list(range(60, 420, 37))))).isoformat()
+        elif p["coverage_status"] == "expired":
+            until = (today - timedelta(days=rng.randint(5, 90))).isoformat()
+        else:
+            until = None
+        has_contact = rng.random() > 0.12
+        con.execute("UPDATE patients SET gender=?, district=?, address=?, language=?, channel=?, emergency_name=?, "
+                    "emergency_relation=?, emergency_phone=?, coverage_until=?, registered_at=? WHERE id=?",
+                    ("Female" if p["name"].split()[0] in FEMALE else "Male", district, address,
+                     rng.choices(["Bangla", "English"], weights=[4, 1])[0], rng.choices(["SMS", "WhatsApp"], weights=[3, 2])[0],
+                     f"{rng.choice(FIRST)} {p['name'].split()[-1]}" if has_contact else None,
+                     rng.choice(RELATIONS) if has_contact else None,
+                     f"01{rng.randint(3, 9)}{rng.randint(10000000, 99999999)}" if has_contact else None,
+                     until, (today - timedelta(days=rng.randint(20, 1500))).isoformat(), p["id"]))
+
+
 def seed(con, rng=None):
     rng = rng or random.Random(7)
     today = date.today()
@@ -187,6 +227,8 @@ def seed(con, rng=None):
                     "VALUES (?,?,?,?,?,?,?,?)",
                     (f"{204100 + i * 7}", name, dob.isoformat(), f"01{rng.randint(3, 9)}{rng.randint(10000000, 99999999)}",
                      payer, "" if payer == "Self-pay" else f"P-{rng.randint(100000, 999999)}", status, pct))
+
+    ensure_patient_profile(con)
 
     # outpatient providers and slots for 14 days, 09:00 to 17:00 every 20 min
     providers = [("Dr. Shahana Parvin", "Internal medicine", "OPD 2"),
@@ -313,6 +355,8 @@ def init(reset=False):
         seed(con)
     else:
         con.executescript(SCHEMA)  # adds any tables introduced since this database was made
+        ensure_patient_profile(con)
+        con.commit()
     con.close()
 
 

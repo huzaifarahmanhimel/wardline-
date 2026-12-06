@@ -16,6 +16,8 @@ The app opens on a sign-in page. It is a demo login: any name and any password w
 ## Patients and bills
 
 - **Patients** page: search by name, record number or phone; each patient has a page with their stay, visits, messages and every bill broken down line by line
+- Each **patient profile** has a digital wristband with a QR code, a printable credit-card-size **patient card**, "Next for this patient" actions (collect a balance, renew cover, missing emergency contact), contact and emergency details, an insurance cover meter with days left, a **patient journey** timeline of every touchpoint, a "where the money went" bar, visit reliability, and the message thread as a chat
+- Staff can **edit** contact, emergency contact, language, preferred channel and an admin note; every change is in the audit log
 - **Collect payment** on any bill (Cash, bKash, Nagad, card or bank transfer, with an optional transaction ID)
 - Printable **bill sheet**, **money receipt** and **billing statement** for each patient, with the amount in words (lakh and crore). Use "Print or save as PDF"
 - Hospital name and address on printouts are set in `HOSPITAL` in `app.py`

@@ -1,0 +1,33 @@
+{% extends "print_base.html" %}
+{% block title %}Patient card · {{ p.name }}{% endblock %}
+{% block back %}{{ url_for('patient', pid=p.id) }}{% endblock %}
+{% block doc %}<div class="t">PATIENT CARD</div><div class="n">Cut along the border</div>{% endblock %}
+{% block body %}
+<style>
+  .pcard { width: 86mm; height: 54mm; margin: 24px auto 8px; border: 1px dashed #a3a3a3; border-radius: 10px; padding: 12px 14px;
+           display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; position: relative; overflow: hidden; }
+  .pcard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: #171717; }
+  .pc-h { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; letter-spacing: .02em; }
+  .pc-h .mark { width: 14px; height: 14px; margin: 0; }
+  .pc-h .mark::after { left: 3px; top: 3px; bottom: 3px; width: 2px; }
+  .pc-name { font-size: 15px; font-weight: 600; line-height: 1.2; }
+  .pc-row { font-size: 10px; color: #404040; line-height: 1.5; }
+  .pc-mrn { font: 600 13px/1.2 "IBM Plex Mono", monospace; margin-top: 4px; letter-spacing: .04em; }
+  .pc-qr svg { width: 26mm; height: 26mm; display: block; }
+  .pc-foot { grid-column: 1 / -1; font-size: 8.5px; color: #737373; align-self: end; }
+  .hint { text-align: center; color: #737373; font-size: 12px; }
+</style>
+<div class="pcard">
+  <div class="pc-h"><span class="mark"></span>{{ hospital.name }}</div>
+  <div>
+    <div class="pc-name">{{ p.name }}</div>
+    <div class="pc-mrn">MRN {{ p.mrn }}</div>
+    <div class="pc-row">{{ p.gender }} · DOB {{ p.dob|dt('%d %b %Y') }}</div>
+    <div class="pc-row">{{ p.payer }}{% if p.policy_no %} · {{ p.policy_no }}{% endif %}</div>
+    {% if p.emergency_phone %}<div class="pc-row">Emergency: {{ p.emergency_name }} ({{ p.emergency_relation }}) {{ p.emergency_phone }}</div>{% endif %}
+  </div>
+  <div class="pc-qr">{{ qr|safe }}</div>
+  <div class="pc-foot">Bring this card to every visit. Scan the code at the front desk. {{ hospital.phone }}</div>
+</div>
+<p class="hint">Credit-card size (86 × 54 mm). Print at 100% scale.</p>
+{% endblock %}
