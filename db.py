@@ -289,6 +289,17 @@ def ensure_packages(con):
             con.execute("INSERT INTO packages (scope, trigger, item_id, qty) VALUES (?,?,?,?)", (scope, trig, ids[name], qty))
 
 
+def ensure_beds(con):
+    """Track when each bed last changed state, for cleaning timers. A trigger keeps it right on every update."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(beds)")}
+    if "status_since" not in have:
+        con.execute("ALTER TABLE beds ADD COLUMN status_since TEXT")
+        con.execute("UPDATE beds SET status_since=?", (iso(now() - timedelta(minutes=45)),))
+    con.execute("CREATE TRIGGER IF NOT EXISTS bed_status_since AFTER UPDATE OF status ON beds "
+                "WHEN OLD.status IS NOT NEW.status BEGIN "
+                "UPDATE beds SET status_since=strftime('%Y-%m-%d %H:%M', 'now', 'localtime') WHERE id=NEW.id; END")
+
+
 def ensure_catalog(con):
     """Add patient prices to older databases and upsert every catalogue item by name."""
     have = {r[1] for r in con.execute("PRAGMA table_info(inventory)")}
@@ -454,6 +465,9 @@ def seed(con, rng=None):
     for b in beds[26:28]:
         con.execute("UPDATE beds SET status='cleaning' WHERE id=?", (b["id"],))
     con.execute("UPDATE beds SET status='blocked' WHERE id=?", (beds[28]["id"],))
+    ensure_beds(con)
+    for b, mins in zip(beds[26:28], (25, 140)):
+        con.execute("UPDATE beds SET status_since=? WHERE id=?", (iso(now() - timedelta(minutes=mins)), b["id"]))
 
     # two discharged admissions waiting for billing
     for p in (27, 28):
@@ -513,6 +527,7 @@ def init(reset=False):
         ensure_patient_profile(con)
         ensure_catalog(con)
         ensure_packages(con)
+        ensure_beds(con)
         con.commit()
     con.close()
 

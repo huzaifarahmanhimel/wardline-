@@ -147,18 +147,34 @@ def run_agent(con, key, **kw):
 
 def bed_board(con):
     wards = con.execute("SELECT * FROM wards").fetchall()
-    beds = con.execute("SELECT b.*, p.name pname, p.mrn, a.id adm_id, a.expected_discharge, a.admitted_at "
+    pending = {r["admission_id"]: r["t"] for r in con.execute(
+        "SELECT admission_id, SUM(qty*price) t FROM patient_items WHERE claim_id IS NULL AND admission_id IS NOT NULL GROUP BY admission_id")}
+    rates = {w["id"]: w["day_rate"] for w in wards}
+    beds = con.execute("SELECT b.*, p.name pname, p.mrn, p.id pid, p.payer, p.coverage_pct, p.coverage_status, p.phone, "
+                       "a.id adm_id, a.expected_discharge, a.admitted_at "
                        "FROM beds b LEFT JOIN patients p ON p.id=b.patient_id "
                        "LEFT JOIN admissions a ON a.bed_id=b.id AND a.status='admitted' ORDER BY b.label").fetchall()
+    today = date.today()
     by_ward = defaultdict(list)
     for b in beds:
+        b = dict(b)
+        if b["status"] == "occupied" and b["admitted_at"]:
+            b["day"] = (today - datetime.fromisoformat(b["admitted_at"]).date()).days + 1
+            b["due"] = bool(b["expected_discharge"] and b["expected_discharge"] <= today.isoformat())
+            b["long"] = b["day"] >= 6
+            nights = max(1, b["day"] - 1)
+            b["bill_so_far"] = nights * (rates[b["ward_id"]] + 1200) + 800 + (pending.get(b["adm_id"]) or 0)
+        if b["status"] in ("cleaning", "blocked") and b.get("status_since"):
+            b["mins"] = int((now() - datetime.fromisoformat(b["status_since"])).total_seconds() // 60)
         by_ward[b["ward_id"]].append(b)
     out = []
     for w in wards:
         bs = by_ward[w["id"]]
         out.append({"ward": w, "beds": bs,
                     "occupied": sum(b["status"] == "occupied" for b in bs),
-                    "free": sum(b["status"] == "available" for b in bs)})
+                    "free": sum(b["status"] == "available" for b in bs),
+                    "due": sum(bool(b.get("due")) for b in bs),
+                    "cleaning": sum(b["status"] == "cleaning" for b in bs)})
     return out
 
 
@@ -295,14 +311,78 @@ def appointment_action(aid, action):
 def beds():
     con = db.connect()
     board = bed_board(con)
-    requests_ = con.execute("SELECT r.*, p.name pname, p.mrn, w.name wname FROM bed_requests r JOIN patients p ON p.id=r.patient_id "
+    requests_ = con.execute("SELECT r.*, p.name pname, p.mrn, w.name wname, w.code wcode FROM bed_requests r JOIN patients p ON p.id=r.patient_id "
                             "JOIN wards w ON w.id=r.ward_id WHERE r.status='waiting' "
                             "ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END, r.created_at").fetchall()
     wards = con.execute("SELECT * FROM wards").fetchall()
     patients = con.execute("SELECT id, name, mrn FROM patients WHERE id NOT IN (SELECT patient_id FROM beds WHERE patient_id IS NOT NULL) "
-                           "ORDER BY name").fetchall()
+                           "AND id NOT IN (SELECT patient_id FROM bed_requests WHERE status='waiting') ORDER BY name").fetchall()
     con.close()
-    return render_template("beds.html", board=board, requests=requests_, wards=wards, patients=patients)
+    free_beds = [b for w in board for b in w["beds"] if b["status"] == "available"]
+    totals = {k: sum(w[k] for w in board) for k in ("free", "due", "cleaning", "occupied")}
+    totals["beds"] = sum(len(w["beds"]) for w in board)
+    totals["waiting"] = len(requests_)
+    totals["tonight"] = totals["free"] + totals["due"] + totals["cleaning"] - totals["waiting"]
+    return render_template("beds.html", board=board, requests=requests_, wards=wards, patients=patients,
+                           free_beds=free_beds, totals=totals)
+
+
+@app.post("/beds/assign")
+def bed_assign():
+    """A person places a waiting patient in a bed they picked on the board."""
+    con = db.connect()
+    r = con.execute("SELECT r.*, p.name pname FROM bed_requests r JOIN patients p ON p.id=r.patient_id WHERE r.id=? AND r.status='waiting'",
+                    (request.form.get("request_id", type=int),)).fetchone()
+    bed = con.execute("SELECT * FROM beds WHERE id=? AND status='available'", (request.form.get("bed_id", type=int),)).fetchone()
+    if not r or not bed:
+        con.close()
+        flash("That bed or request is no longer free. The board has been refreshed")
+        return redirect(url_for("beds"))
+    db.write(con, actor(), "UPDATE beds SET status='occupied', patient_id=? WHERE id=?", (r["patient_id"], bed["id"]))
+    db.write(con, actor(), "INSERT INTO admissions (patient_id, bed_id, admitted_at, expected_discharge, status) VALUES (?,?,?,?,?)",
+             (r["patient_id"], bed["id"], iso(now()), (date.today() + timedelta(days=3)).isoformat(), "admitted"))
+    db.write(con, actor(), "UPDATE bed_requests SET status='placed' WHERE id=?", (r["id"],))
+    db.log(con, actor(), "assigned", "beds", bed["id"], f"{r['pname']} to {bed['label']} ({r['priority']})")
+    con.commit()
+    con.close()
+    flash(f"{r['pname']} admitted to bed {bed['label']}")
+    return redirect(url_for("beds") + f"#bed-{bed['id']}")
+
+
+@app.post("/beds/move")
+def bed_move():
+    """Move an admitted patient to another free bed. The old bed goes to cleaning."""
+    con = db.connect()
+    a = con.execute("SELECT a.*, p.name pname, b.label old FROM admissions a JOIN patients p ON p.id=a.patient_id "
+                    "JOIN beds b ON b.id=a.bed_id WHERE a.id=? AND a.status='admitted'", (request.form.get("adm_id", type=int),)).fetchone()
+    bed = con.execute("SELECT * FROM beds WHERE id=? AND status='available'", (request.form.get("bed_id", type=int),)).fetchone()
+    if not a or not bed:
+        con.close()
+        flash("Pick a free bed to move to")
+        return redirect(url_for("beds"))
+    db.write(con, actor(), "UPDATE beds SET status='cleaning', patient_id=NULL WHERE id=?", (a["bed_id"],))
+    db.write(con, actor(), "UPDATE beds SET status='occupied', patient_id=? WHERE id=?", (a["patient_id"], bed["id"]))
+    db.write(con, actor(), "UPDATE admissions SET bed_id=? WHERE id=?", (bed["id"], a["id"]))
+    db.log(con, actor(), "moved", "beds", bed["id"], f"{a['pname']} from {a['old']} to {bed['label']}")
+    con.commit()
+    con.close()
+    flash(f"{a['pname']} moved from {a['old']} to {bed['label']}. {a['old']} sent for cleaning")
+    return redirect(url_for("beds") + f"#bed-{bed['id']}")
+
+
+@app.post("/beds/<int:bed_id>/service")
+def bed_service(bed_id):
+    """Take a free bed out of service, or bring it back."""
+    con = db.connect()
+    b = con.execute("SELECT * FROM beds WHERE id=? AND status IN ('available','blocked')", (bed_id,)).fetchone()
+    if b:
+        new = "blocked" if b["status"] == "available" else "available"
+        db.write(con, actor(), "UPDATE beds SET status=? WHERE id=?", (new, bed_id))
+        db.log(con, actor(), "out of service" if new == "blocked" else "back in service", "beds", bed_id, b["label"])
+        con.commit()
+        flash(f"Bed {b['label']} " + ("taken out of service" if new == "blocked" else "back in service"))
+    con.close()
+    return redirect(url_for("beds") + f"#bed-{bed_id}")
 
 
 @app.post("/beds/request")

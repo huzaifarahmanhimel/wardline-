@@ -1,40 +1,83 @@
 {% extends "base.html" %}
 {% block title %}Beds{% endblock %}
-{% block top_actions %}{{ ui.run('beds', 'Place waiting patients') }}{{ super() }}{% endblock %}
+{% block top_actions %}{{ ui.run('beds', 'Let the agent place everyone') }}{{ super() }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>Beds and admissions</h1>
-    <p class="sub">Discharge stays a clinician's decision. Once it is confirmed here, the bed goes to cleaning and billing and the discharge pack follow automatically.</p>
+    <p class="sub">Tap a bed to see the patient and act on it. Tap someone on the waiting list to place them yourself, or let the bed agent do it.</p>
   </div>
 </div>
 
+{# ---------- at a glance #}
+<div class="bed-sum">
+  <button class="bs-item" data-filter="available"><span class="bs-n mono">{{ totals.free }}</span><span>Free now</span></button>
+  <button class="bs-item" data-filter="due"><span class="bs-n mono accent-text">{{ totals.due }}</span><span>Due out today</span></button>
+  <button class="bs-item" data-filter="cleaning"><span class="bs-n mono" style="color:var(--warn)">{{ totals.cleaning }}</span><span>Being cleaned</span></button>
+  <a class="bs-item" href="#waiting"><span class="bs-n mono">{{ totals.waiting }}</span><span>Waiting</span></a>
+  <div class="bs-item bs-forecast {{ 'short' if totals.tonight < 0 }}">
+    <span class="bs-n mono">{{ totals.tonight if totals.tonight >= 0 else totals.tonight|abs }}</span>
+    <span>{{ 'Free by tonight' if totals.tonight >= 0 else 'Beds short tonight' }}</span>
+    <span class="bs-hint">free + due out + cleaning − waiting</span>
+  </div>
+</div>
+
+{# ---------- toolbar: filters, search, jump to ward #}
+<div class="bed-tools">
+  <div class="tabs bed-filters" role="group" aria-label="Filter beds">
+    <button class="on" data-filter="all">All <span class="mono muted">{{ totals.beds }}</span></button>
+    <button data-filter="available">Free <span class="mono muted">{{ totals.free }}</span></button>
+    <button data-filter="due">Due out <span class="mono muted">{{ totals.due }}</span></button>
+    <button data-filter="cleaning">Cleaning <span class="mono muted">{{ totals.cleaning }}</span></button>
+    <button data-filter="long">Long stay</button>
+  </div>
+  <div class="search bed-search">{{ ui.icon('search') }}<input id="bedq" placeholder="Find a patient or bed" aria-label="Find a patient or bed" autocomplete="off"></div>
+  <div class="ward-jump">{% for w in board %}<a href="#ward-{{ w.ward.code }}" class="btn small quiet mono">{{ w.ward.code }}</a>{% endfor %}</div>
+</div>
+
+<div id="assignbar" class="assignbar" hidden>
+  <span>Tap a <b>free bed</b> in <b id="ab-ward"></b> for <b id="ab-name"></b></span>
+  <button class="btn small" id="ab-cancel">Cancel</button>
+</div>
+
 <div class="split">
-  <section class="card">
-    <div class="card-head"><h2>Bed board</h2><span class="mono muted">{{ board|sum(attribute='occupied') }} occupied</span></div>
-    <div class="board">
-      {% for w in board %}
-      <div class="ward">
-        <div class="ward-head">
-          <h2><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</h2>
-          <span class="meta">{{ w.free }} free · 1:{{ w.ward.nurse_ratio }} nursing</span>
-        </div>
-        <div class="beds">{% for b in w.beds %}{{ ui.bed_tile(b, True) }}{% endfor %}</div>
+  <section class="card" id="board">
+    {% for w in board %}
+    <div class="ward2" id="ward-{{ w.ward.code }}" data-ward="{{ w.ward.id }}">
+      <div class="ward-head2">
+        <h2><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</h2>
+        <div class="occ"><div class="occ-bar"><b style="width:{{ (w.occupied / (w.beds|length) * 100)|round }}%"></b></div>
+          <span class="mono muted">{{ w.occupied }}/{{ w.beds|length }} · {{ w.free }} free{% if w.due %} · {{ w.due }} due out{% endif %}</span></div>
       </div>
-      {% endfor %}
+      <div class="beds2">
+        {% for b in w.beds %}
+        <button type="button" class="bed2 {{ b.status }}{{ ' due' if b.due }}{{ ' long' if b.long }}" id="bed-{{ b.id }}"
+          data-bed="{{ b.id }}" data-ward="{{ w.ward.id }}" data-status="{{ b.status }}" data-due="{{ 1 if b.due else 0 }}" data-long="{{ 1 if b.long else 0 }}"
+          data-q="{{ (b.label ~ ' ' ~ (b.pname or '') ~ ' ' ~ (b.mrn or ''))|lower }}"
+          aria-label="Bed {{ b.label }}, {{ b.pname if b.status == 'occupied' else b.status }}">
+          <span class="b2-top"><span class="mono">{{ b.label }}</span>
+            <span class="b2-tag">{% if b.due %}Due out{% elif b.status == 'occupied' %}Day {{ b.day }}{% elif b.status == 'cleaning' %}{{ b.mins }} min{% endif %}</span></span>
+          <span class="b2-name">{% if b.status == 'occupied' %}{{ b.pname }}{% elif b.status == 'available' %}Free{% elif b.status == 'cleaning' %}Cleaning{% else %}Out of service{% endif %}</span>
+        </button>
+        {% endfor %}
+      </div>
     </div>
+    {% endfor %}
   </section>
 
   <div class="stack">
-    <section class="card">
+    <section class="card" id="waiting">
       <div class="card-head"><h2>Waiting for a bed</h2><span class="mono muted">{{ requests|length }}</span></div>
       {% if requests %}
       <ul class="queue">
         {% for r in requests %}
-        <li>
+        <li class="wait-item">
           <div class="q-top"><span>{{ r.source }} to {{ r.wname }}</span><span class="mono">{{ r.created_at|ago }}</span></div>
           <div class="q-sum">{{ ui.who(r.pname, r.mrn) }}</div>
-          <div class="q-detail"><span class="status"><span class="dot {{ 'bad' if r.priority == 'urgent' }}"></span>{{ r.priority|capitalize }}</span></div>
+          <div class="wait-row">
+            <span class="status"><span class="dot {{ 'bad' if r.priority == 'urgent' }}"></span>{{ r.priority|capitalize }}</span>
+            <button type="button" class="btn small go pick" data-req="{{ r.id }}" data-ward="{{ r.ward_id }}" data-wardname="{{ r.wname }}" data-name="{{ r.pname }}">Pick a bed</button>
+          </div>
         </li>
         {% endfor %}
       </ul>
@@ -59,4 +102,131 @@
     </section>
   </div>
 </div>
+
+{# ---------- bed panel: one template per bed, shown in a side drawer (bottom sheet on phones) #}
+{% for w in board %}{% for b in w.beds %}
+<template id="t-bed-{{ b.id }}">
+  <div class="dr-head">
+    <div><div class="mono muted">{{ w.ward.name }} · bed {{ b.label }}</div>
+      <h2 class="dr-title">{% if b.status == 'occupied' %}{{ b.pname }}{% elif b.status == 'available' %}Free bed{% elif b.status == 'cleaning' %}Being cleaned{% else %}Out of service{% endif %}</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x') }}</button>
+  </div>
+  {% if b.status == 'occupied' %}
+  <div class="dr-band">{{ ui.band(b.mrn) }}<span class="chip"><span class="dot" style="background:{{ 'var(--accent)' if b.due else 'var(--muted)' }}"></span>{{ 'Due out today' if b.due else 'Day ' ~ b.day }}</span></div>
+  <dl class="kv dr-kv">
+    <dt>Admitted</dt><dd class="mono">{{ b.admitted_at|dt('%d %b, %H:%M') }}</dd>
+    <dt>Expected out</dt><dd class="mono">{{ b.expected_discharge|dt('%a %d %b') }}</dd>
+    <dt>Payer</dt><dd>{{ b.payer }}{% if b.coverage_status == 'active' %} · {{ b.coverage_pct }}%{% elif b.coverage_status == 'expired' %} · <span class="neg">expired</span>{% endif %}</dd>
+    <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ b.phone }}">{{ b.phone }}</a></dd>
+  </dl>
+  <div class="dr-bill"><span class="muted">Bill so far (estimate)</span><b class="mono">{{ b.bill_so_far|money }}</b>
+    <span class="muted dr-small">Bed days, nursing, admission and every item given so far</span></div>
+  <div class="dr-actions">
+    <a class="btn" href="{{ url_for('patient', pid=b.pid) }}">{{ ui.icon('user') }}Open profile</a>
+    <form method="post" action="{{ url_for('do_discharge', adm_id=b.adm_id) }}" class="confirm" data-confirm="Has the clinician signed off discharge for {{ b.pname }}?">
+      <button class="btn go" style="width:100%">{{ ui.icon('logout') }}Discharge and bill</button></form>
+  </div>
+  {% if free_beds %}
+  <form method="post" action="{{ url_for('bed_move') }}" class="dr-move">
+    <input type="hidden" name="adm_id" value="{{ b.adm_id }}">
+    <label for="mv-{{ b.id }}">Move to another bed</label>
+    <div class="row-actions"><select id="mv-{{ b.id }}" name="bed_id">{% for f in free_beds %}<option value="{{ f.id }}" {{ 'selected' if f.ward_id == b.ward_id and loop.first }}>{{ f.label }}{% if f.ward_id != b.ward_id %} · other ward{% endif %}</option>{% endfor %}</select>
+      <button class="btn">Move</button></div>
+  </form>
+  {% endif %}
+  {% elif b.status == 'cleaning' %}
+  <p class="dr-p">In cleaning for <b class="mono">{{ b.mins }} min</b>. Mark it ready once housekeeping is done, and the bed agent can use it.</p>
+  <form method="post" action="{{ url_for('bed_clean', bed_id=b.id) }}"><button class="btn go" style="width:100%">{{ ui.icon('check') }}Bed is clean and ready</button></form>
+  {% elif b.status == 'available' %}
+  <p class="dr-p">Ready for the next patient. {% if requests %}Pick someone from the waiting list, or let the agent place them.{% else %}No one is waiting.{% endif %}</p>
+  {% for r in requests if r.ward_id == b.ward_id %}
+  <form method="post" action="{{ url_for('bed_assign') }}" class="dr-wait">
+    <input type="hidden" name="request_id" value="{{ r.id }}"><input type="hidden" name="bed_id" value="{{ b.id }}">
+    <span>{{ r.pname }} <span class="muted">· {{ r.priority }}</span></span><button class="btn small go">Admit here</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="{{ url_for('bed_service', bed_id=b.id) }}" style="margin-top:12px"><button class="btn quiet" style="width:100%">Take out of service</button></form>
+  {% else %}
+  <p class="dr-p">Not in use{% if b.mins is defined %} for {{ b.mins // 60 }} h{% endif %}. Bring it back when it is repaired.</p>
+  <form method="post" action="{{ url_for('bed_service', bed_id=b.id) }}"><button class="btn" style="width:100%">Bring back into service</button></form>
+  {% endif %}
+</template>
+{% endfor %}{% endfor %}
+
+<form id="assignform" method="post" action="{{ url_for('bed_assign') }}" hidden><input name="request_id"><input name="bed_id"></form>
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+
+<script>
+{
+  const board = document.getElementById('board'), drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const beds = [...document.querySelectorAll('.bed2')];
+  let assign = null, filter = 'all';
+
+  const apply = () => {
+    const q = document.getElementById('bedq').value.trim().toLowerCase();
+    beds.forEach(b => {
+      const d = b.dataset;
+      const okF = filter === 'all' || (filter === 'due' ? d.due === '1' : filter === 'long' ? d.long === '1' : d.status === filter);
+      const okQ = !q || d.q.includes(q);
+      const okA = !assign || (d.status === 'available' && d.ward === assign.ward);
+      b.classList.toggle('dim', !(okF && okQ && okA));
+      b.classList.toggle('hit', !!q && okQ && q.length > 1);
+      b.classList.toggle('pickable', !!assign && okA);
+    });
+  };
+  const setFilter = f => {
+    filter = f;
+    document.querySelectorAll('.bed-filters button').forEach(x => x.classList.toggle('on', x.dataset.filter === f));
+    apply();
+  };
+  document.querySelectorAll('[data-filter]').forEach(x => x.addEventListener('click', () => setFilter(x.dataset.filter)));
+  document.getElementById('bedq').addEventListener('input', () => {
+    apply();
+    const first = beds.find(b => b.classList.contains('hit'));
+    if (first) first.scrollIntoView({block: 'center', behavior: 'smooth'});
+  });
+
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; document.body.classList.remove('noscroll'); };
+  const open = id => {
+    const t = document.getElementById('t-bed-' + id);
+    if (!t) return;
+    drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true));
+    drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    drawer.querySelectorAll('form.confirm').forEach(f => f.addEventListener('submit', e => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
+    drawer.querySelector('.dr-close').focus();
+  };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { close(); stopAssign(); } });
+
+  const bar = document.getElementById('assignbar');
+  const stopAssign = () => { assign = null; bar.hidden = true; apply(); };
+  document.querySelectorAll('.pick').forEach(p => p.addEventListener('click', () => {
+    assign = {req: p.dataset.req, ward: p.dataset.ward};
+    document.getElementById('ab-ward').textContent = p.dataset.wardname;
+    document.getElementById('ab-name').textContent = p.dataset.name;
+    bar.hidden = false; setFilter('all');
+    const first = beds.find(b => b.classList.contains('pickable'));
+    if (first) first.scrollIntoView({block: 'center', behavior: 'smooth'});
+    else { bar.querySelector('span').textContent = 'No free bed in ' + p.dataset.wardname + ' right now. Try after cleaning, or move someone.'; }
+  }));
+  document.getElementById('ab-cancel').addEventListener('click', stopAssign);
+
+  beds.forEach(b => b.addEventListener('click', () => {
+    if (assign) {
+      if (!b.classList.contains('pickable')) return;
+      const f = document.getElementById('assignform');
+      f.request_id.value = assign.req; f.bed_id.value = b.dataset.bed; f.submit();
+      return;
+    }
+    open(b.dataset.bed);
+  }));
+
+  if (location.hash.startsWith('#bed-')) {
+    const b = document.querySelector(location.hash);
+    if (b) { b.scrollIntoView({block: 'center'}); b.classList.add('flash-bed'); }
+  }
+}
+</script>
 {% endblock %}
