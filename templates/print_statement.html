@@ -22,7 +22,7 @@
 
 {% if bills %}
 {% for b in bills %}
-<h2>CL-{{ '%04d'|format(b.c.id) }} · {{ b.source.kind if b.source else 'Service' }}{% if b.source %} · {% if b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</h2>
+<h2>CL-{{ '%04d'|format(b.c.id) }} · {{ b.source.kind if b.source else 'Service' }}{% if b.source %} · {% if b.source.kind == 'Pharmacy and services' %}counter items, {{ b.c.created_at|dt('%d %b %Y') }}{% elif b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</h2>
 <table>
   <tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr>
   {% for g in b.groups %}<tr class="grp"><td colspan="3"><strong>{{ g.name }}</strong></td><td class="num"><strong>{{ g.subtotal|money }}</strong></td></tr>

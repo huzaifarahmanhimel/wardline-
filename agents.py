@@ -296,8 +296,49 @@ class BillingAgent:
         log(con, self.key, status, "claims", cur.lastrowid, f"{patient['name']}: {money(total)}")
         return cur.lastrowid
 
+    def apply_packages(self, con):
+        """Add each ward's admission kit and daily items, and each clinic's visit items, without anyone typing them.
+        Every line has a key, so running this again never adds the same thing twice."""
+        added = 0
+        pk = {}
+        for r in con.execute("SELECT k.*, i.item, i.category, i.unit, i.price, i.on_hand FROM packages k "
+                             "JOIN inventory i ON i.id=k.item_id WHERE i.price IS NOT NULL"):
+            pk.setdefault((r["scope"], r["trigger"]), []).append(r)
+
+        def add(pid, row, qty, key, adm_id, when):
+            nonlocal added
+            if con.execute("SELECT 1 FROM patient_items WHERE auto_key=?", (key,)).fetchone():
+                return
+            write(con, self.key, "INSERT INTO patient_items (patient_id, item_id, name, category, unit, qty, price, admission_id, "
+                                 "issued_by, issued_at, auto_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (pid, row["item_id"], row["item"], row["category"], row["unit"], qty, row["price"], adm_id, self.key, when, key))
+            if row["on_hand"] is not None:
+                write(con, self.key, "UPDATE inventory SET on_hand=MAX(0, on_hand-?) WHERE id=?", (qty, row["item_id"]))
+            added += 1
+
+        stays = con.execute("SELECT a.*, w.code FROM admissions a JOIN beds b ON b.id=a.bed_id JOIN wards w ON w.id=b.ward_id "
+                            "WHERE a.status='admitted' OR (a.status='discharged' AND a.billed=0)").fetchall()
+        for a in stays:
+            start = datetime.fromisoformat(a["admitted_at"])
+            end = datetime.fromisoformat(a["discharged_at"]) if a["discharged_at"] else now()
+            days = max(1, (end.date() - start.date()).days)
+            for row in pk.get((f"ward:{a['code']}", "admission"), []):
+                add(a["patient_id"], row, row["qty"], f"adm{a['id']}-kit-{row['id']}", a["id"], a["admitted_at"])
+            for day in range(1, days + 1):
+                when = iso(min(start + timedelta(days=day - 1, hours=8), end))
+                for row in pk.get((f"ward:{a['code']}", "daily"), []):
+                    add(a["patient_id"], row, row["qty"], f"adm{a['id']}-d{day}-{row['id']}", a["id"], when)
+        for ap in con.execute("SELECT a.*, pr.clinic FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
+                              "WHERE a.status='completed'").fetchall():
+            for row in pk.get((f"clinic:{ap['clinic']}", "visit"), []):
+                add(ap["patient_id"], row, row["qty"], f"appt{ap['id']}-{row['id']}", None, ap["start"])
+        if added:
+            log(con, self.key, "packages", "patient_items", None, f"{added} package items added automatically")
+        return added
+
     def run(self, con, force_self_pay=None):
         done = 0
+        auto = self.apply_packages(con)
         adms = con.execute("SELECT a.*, b.ward_id FROM admissions a JOIN beds b ON b.id=a.bed_id "
                            "WHERE a.status='discharged' AND a.billed=0").fetchall()
         for a in adms:
@@ -324,7 +365,13 @@ class BillingAgent:
                            "appointment", a["id"], ids):
                 write(con, self.key, "UPDATE appointments SET status='billed' WHERE id=?", (a["id"],))
                 done += 1
-        return f"{done} bills created from {len(adms)} discharges and {len(appts)} visits"
+        # outpatient extras with no visit to ride on (a counter sale): bill them now, no button needed
+        for r in con.execute("SELECT DISTINCT patient_id FROM patient_items WHERE claim_id IS NULL AND admission_id IS NULL "
+                             "AND patient_id NOT IN (SELECT patient_id FROM appointments WHERE status IN ('booked','checked in','completed') "
+                             "AND date(start)=date('now','localtime'))").fetchall():
+            if self.bill_items_now(con, r["patient_id"]):
+                done += 1
+        return f"{auto} package items added, {done} bills created from {len(adms)} discharges and {len(appts)} visits"
 
     def bill_items_now(self, con, patient_id, actor="staff"):
         """A pharmacy bill for outpatient items that are not part of a stay or a visit bill yet."""
@@ -437,7 +484,15 @@ def discharge(con, admission_id, actor="staff"):
     db.write(con, actor, "UPDATE admissions SET status='discharged', discharged_at=? WHERE id=?", (iso(now()), admission_id))
     db.write(con, actor, "UPDATE beds SET status='cleaning', patient_id=NULL WHERE id=?", (a["bed_id"],))
     log(con, actor, "discharged", "admissions", admission_id, f"{a['pname']}, clinician confirmed")
-    return f"{a['pname']} discharged. Bed sent to cleaning, billing and messages will follow on the next agent run"
+    # bill straight away: the ward package and anything staff added go on the bill automatically
+    try:
+        AGENTS["billing"].run(con)
+        billed = con.execute("SELECT billed FROM admissions WHERE id=?", (admission_id,)).fetchone()["billed"]
+    except db.PermissionDenied:
+        billed = 0
+    return (f"{a['pname']} discharged. Bed sent to cleaning. "
+            + ("The bill was created automatically with every item from the stay" if billed
+               else "The bill is waiting for a person because the insurance needs checking"))
 
 
 def resolve(con, exc_id, decision, actor="staff"):

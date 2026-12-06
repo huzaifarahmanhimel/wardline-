@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Billing packages{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Billing packages</h1>
+    <p class="sub">What the billing agent adds to bills by itself. Ward packages apply once on admission and again every bed day; clinic packages apply to every completed visit. Medicines are never in a package: a doctor decides those, and staff add them as extras.</p>
+  </div>
+</div>
+
+<div class="pk-grid">
+  {% for scope, label in scopes %}
+  {% set g = groups.get(scope, {}) %}
+  <section class="card" id="{{ scope|replace(':', '-')|replace(' ', '-') }}">
+    <div class="card-head"><h2>{{ label }}</h2><span class="mono muted">{{ 'Ward' if scope.startswith('ward:') else 'Clinic' }}</span></div>
+    {% for trig, tlabel in ([('admission', 'On admission, once'), ('daily', 'Every bed day')] if scope.startswith('ward:') else [('visit', 'Each completed visit')]) %}
+    {% set rows = g.get(trig, []) %}
+    <div class="pk-trig">
+      <div class="pk-trig-head"><span>{{ tlabel }}</span><span class="mono muted">{% set tot = namespace(v=0) %}{% for r in rows %}{% set tot.v = tot.v + r.qty * r.price %}{% endfor %}{{ tot.v|money }}{{ ' a day' if trig == 'daily' else '' }}</span></div>
+      {% for r in rows %}
+      <div class="pk-row">
+        <div class="pk-name"><div>{{ r.item }}</div><div class="mono muted">{{ r.category }} · {{ r.price|money }}/{{ r.unit }}</div></div>
+        <form method="post" action="{{ url_for('package_change', kid=r.id, action='qty') }}" class="pk-qty">
+          <input type="number" name="qty" min="1" max="100" value="{{ r.qty }}" aria-label="Quantity of {{ r.item }}" onchange="this.form.submit()">
+        </form>
+        <form method="post" action="{{ url_for('package_change', kid=r.id, action='remove') }}">
+          <button class="btn small quiet" aria-label="Remove {{ r.item }}" title="Remove">{{ ui.icon('x') }}</button>
+        </form>
+      </div>
+      {% else %}<div class="muted pk-empty">Nothing added automatically</div>{% endfor %}
+    </div>
+    {% endfor %}
+    <form method="post" action="{{ url_for('package_add') }}" class="pk-add">
+      <input type="hidden" name="scope" value="{{ scope }}">
+      <select name="item_id" required aria-label="Item to add">
+        <option value="">Add saline, a consumable or a test</option>
+        {% for c in catalog %}<option value="{{ c.id }}">{{ c.item }} · {{ c.price|money }}</option>{% endfor %}
+      </select>
+      <select name="trigger" aria-label="When">
+        {% if scope.startswith('ward:') %}<option value="daily">Every day</option><option value="admission">On admission</option>{% else %}<option value="visit">Each visit</option>{% endif %}
+      </select>
+      <input type="number" name="qty" min="1" max="100" value="1" aria-label="Quantity">
+      <button class="btn small">Add</button>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

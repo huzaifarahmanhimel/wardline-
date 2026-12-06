@@ -114,12 +114,12 @@
     {# ---------- 5a. Medicines, saline, consumables and services given #}
     <section class="card" id="items">
       <div class="card-head">
-        <h2>Medicines and supplies</h2>
+        <h2>Medicines and supplies on the next bill</h2>
         <span class="mono muted">{{ pending|length }} not billed yet</span>
       </div>
       <form class="issue" method="post" action="{{ url_for('issue_item', pid=p.id) }}">
         <select name="item_id" aria-label="Product or service" required>
-          <option value="">Choose a medicine, saline, consumable or test</option>
+          <option value="">Add an extra medicine, saline, consumable or test</option>
           {% for cat, label in [('Medicine','Medicines'), ('IV fluid','IV fluids and saline'), ('Consumable','Consumables'), ('Test','Tests'), ('Procedure','Procedures')] %}
           <optgroup label="{{ label }}">
             {% for it in catalog if it.category == cat %}
@@ -129,14 +129,15 @@
           {% endfor %}
         </select>
         <input type="number" name="qty" min="1" max="500" value="1" aria-label="Quantity">
-        <button class="btn go">Add to bill</button>
+        <button class="btn go">Add extra</button>
       </form>
+      <p class="auto-note">{{ ui.icon('checks') }}Ward and clinic packages are added automatically every day and at each visit. Add only extras here, like medicines a doctor ordered.</p>
       {% if pending %}
       <table class="lines pending">
         <tr><th>Given</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th><th></th></tr>
         {% for i in pending %}
         <tr>
-          <td><div>{{ i.name }}</div><div class="mono muted">{{ i.category }} · {{ i.issued_at|dt('%d %b %H:%M') }} · {{ ui.agent_name(i.issued_by) }}</div></td>
+          <td><div>{{ i.name }}{% if i.auto_key %} <span class="tag tag-auto">Package</span>{% endif %}</div><div class="mono muted">{{ i.category }} · {{ i.issued_at|dt('%d %b %H:%M') }} · {{ 'Added automatically' if i.auto_key else ui.agent_name(i.issued_by) }}</div></td>
           <td class="num mono">{{ i.qty }} {{ i.unit }}</td><td class="num mono">{{ i.price|money }}</td><td class="num mono">{{ (i.qty * i.price)|money }}</td>
           <td class="num"><form method="post" action="{{ url_for('remove_item', iid=i.id) }}"><button class="btn small quiet" title="Remove and return to stock" aria-label="Remove {{ i.name }}">{{ ui.icon('x') }}</button></form></td>
         </tr>
@@ -144,10 +145,9 @@
       </table>
       <div class="pending-foot">
         <span>Not billed yet: <b class="mono">{{ pending_total|money }}</b></span>
-        {% if on_stay %}<span class="muted">Goes on the stay bill at discharge</span>
-        {% else %}<form method="post" action="{{ url_for('bill_items', pid=p.id) }}"><button class="btn small">Bill these now</button></form>{% endif %}
+        <span class="muted">{{ 'Billed automatically at discharge' if on_stay else 'Billed automatically with the visit or on the next billing run' }}</span>
       </div>
-      {% else %}<div class="empty" style="padding:16px 20px">Nothing waiting to be billed. Items you add here go on the next bill.</div>{% endif %}
+      {% else %}<div class="empty" style="padding:16px 20px">Nothing waiting. Everything given so far is already on a bill.</div>{% endif %}
     </section>
 
     {# ---------- 5. Bills #}
@@ -165,7 +165,7 @@
         <div class="bill-top">
           <div>
             <div class="bill-id mono">CL-{{ '%04d'|format(b.c.id) }}</div>
-            <div class="muted bill-src">{% if b.source %}{{ b.source.kind }} · {% if b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, bed {{ b.source.bed }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.prov }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</div>
+            <div class="muted bill-src">{% if b.source %}{{ b.source.kind }} · {% if b.source.kind == 'Pharmacy and services' %}counter items, {{ b.c.created_at|dt('%d %b %Y') }}{% elif b.source.kind == 'Inpatient stay' %}{{ b.source.ward }}, bed {{ b.source.bed }}, {{ b.source.admitted_at|dt('%d %b') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}{% else %}{{ b.source.clinic }}, {{ b.source.prov }}, {{ b.source.start|dt('%d %b %Y') }}{% endif %}{% endif %}</div>
           </div>
           <span class="status"><span class="dot {{ {'Paid':'ok','Part paid':'warn','Unpaid':'bad'}[b.state] if b.c.patient_share else 'ok' }}"></span>{{ b.state if b.c.patient_share else 'Fully covered' }}</span>
         </div>

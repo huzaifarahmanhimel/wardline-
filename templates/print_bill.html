@@ -16,7 +16,10 @@
   </div>
   <div class="box">
     <div class="lbl">{{ b.source.kind if b.source else 'Service' }}</div>
-    {% if b.source and b.source.kind == 'Inpatient stay' %}
+    {% if b.source and b.source.kind == 'Pharmacy and services' %}
+      <div>Medicines, supplies and tests issued at the counter</div>
+      <div class="mono">{{ b.c.created_at|dt('%d %b %Y, %H:%M') }}</div>
+    {% elif b.source and b.source.kind == 'Inpatient stay' %}
       <div>{{ b.source.ward }}, bed <span class="mono">{{ b.source.bed }}</span></div>
       <div class="mono">{{ b.source.admitted_at|dt('%d %b %Y') }} to {{ b.source.discharged_at|dt('%d %b %Y') }}</div>
     {% elif b.source %}

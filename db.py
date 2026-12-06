@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS patient_items (
     id INTEGER PRIMARY KEY, patient_id INTEGER, item_id INTEGER, name TEXT, category TEXT, unit TEXT, qty INTEGER,
     price INTEGER, admission_id INTEGER, issued_by TEXT, issued_at TEXT, claim_id INTEGER
 );
+CREATE TABLE IF NOT EXISTS packages (
+    id INTEGER PRIMARY KEY, scope TEXT, trigger TEXT, item_id INTEGER, qty INTEGER
+);
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY, claim_id INTEGER, patient_id INTEGER, amount INTEGER, method TEXT,
     reference TEXT, received_by TEXT, created_at TEXT
@@ -98,7 +101,7 @@ PERMISSIONS = {
     "beds": {"beds", "bed_requests", "admissions", "exceptions", "audit_log"},
     "staffing": {"shifts", "exceptions", "audit_log"},
     "inventory": {"purchase_orders", "exceptions", "audit_log"},
-    "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "exceptions", "audit_log"},
+    "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "inventory", "exceptions", "audit_log"},
     "comms": {"messages", "exceptions", "audit_log"},
     "staff": None,  # humans: unrestricted on admin tables
 }
@@ -255,6 +258,37 @@ USAGE = {
 }
 
 
+# Package billing: what each ward or clinic charges automatically.
+# scope "ward:A" or "clinic:Cardiology"; trigger "admission" (once), "daily" (every bed day) or "visit" (each completed visit).
+# Medicines are not in packages: a clinician decides those, and staff add them as extras.
+PACKAGES = {
+    ("ward:A", "admission"): [("IV cannula 20G", 1), ("IV infusion set", 1), ("Complete blood count (CBC)", 1), ("Random blood sugar", 1)],
+    ("ward:A", "daily"): [("Normal saline 0.9% 500 ml", 2), ("Syringe 5 ml", 2)],
+    ("ward:B", "admission"): [("IV cannula 18G", 1), ("IV infusion set", 1), ("Complete blood count (CBC)", 1), ("Sterile surgical gloves (pair)", 2)],
+    ("ward:B", "daily"): [("Hartmann's solution 500 ml", 2), ("Wound dressing", 1), ("Gauze swabs (pack of 10)", 1), ("Syringe 5 ml", 2)],
+    ("ward:C", "admission"): [("IV cannula 22G (paediatric)", 1), ("IV infusion set", 1), ("Random blood sugar", 1)],
+    ("ward:C", "daily"): [("Paediatric saline 0.45% 500 ml", 1), ("Syringe 3 ml", 2)],
+    ("ward:D", "admission"): [("IV cannula 18G", 1), ("IV infusion set", 2), ("ECG", 1), ("Serum electrolytes", 1), ("Oxygen face mask", 1)],
+    ("ward:D", "daily"): [("Normal saline 0.9% 1000 ml", 2), ("Oxygen therapy", 12), ("Syringe 10 ml", 3)],
+    ("clinic:Internal medicine", "visit"): [("Random blood sugar", 1)],
+    ("clinic:Cardiology", "visit"): [("ECG", 1)],
+    ("clinic:Obstetrics", "visit"): [("Ultrasound, whole abdomen", 1)],
+    ("clinic:General surgery", "visit"): [("Wound dressing", 1)],
+}
+
+
+def ensure_packages(con):
+    have = {r[1] for r in con.execute("PRAGMA table_info(patient_items)")}
+    if "auto_key" not in have:
+        con.execute("ALTER TABLE patient_items ADD COLUMN auto_key TEXT")
+    if con.execute("SELECT COUNT(*) FROM packages").fetchone()[0]:
+        return
+    ids = {r["item"]: r["id"] for r in con.execute("SELECT id, item FROM inventory")}
+    for (scope, trig), rows in PACKAGES.items():
+        for name, qty in rows:
+            con.execute("INSERT INTO packages (scope, trigger, item_id, qty) VALUES (?,?,?,?)", (scope, trig, ids[name], qty))
+
+
 def ensure_catalog(con):
     """Add patient prices to older databases and upsert every catalogue item by name."""
     have = {r[1] for r in con.execute("PRAGMA table_info(inventory)")}
@@ -281,6 +315,8 @@ def seed_usage(con, rng):
         start = datetime.fromisoformat(a["admitted_at"])
         span = max(1, int(((datetime.fromisoformat(a["discharged_at"]) if a["discharged_at"] else now()) - start).total_seconds() // 3600))
         for name, lo, hi in USAGE[a["code"]]:
+            if items[name]["category"] != "Medicine":
+                continue  # fluids, consumables and tests come from the ward package automatically
             q = rng.randint(lo, hi)
             if q:
                 it = items[name]
@@ -449,6 +485,7 @@ def seed(con, rng=None):
 
     # inventory: the full product and service catalogue, then what patients have already used
     ensure_catalog(con)
+    ensure_packages(con)
     seed_usage(con, rng)
 
     # inbound patient messages waiting for the comms agent
@@ -475,6 +512,7 @@ def init(reset=False):
         con.executescript(SCHEMA)  # adds any tables introduced since this database was made
         ensure_patient_profile(con)
         ensure_catalog(con)
+        ensure_packages(con)
         con.commit()
     con.close()
 

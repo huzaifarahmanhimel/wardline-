@@ -27,6 +27,7 @@
       <a href="{{ url_for('staffing') }}" class="{{ 'on' if here == 'staffing' }}">{{ ui.icon('users') }}<span class="lbl">Staffing</span></a>
       <a href="{{ url_for('supplies') }}" class="{{ 'on' if here == 'supplies' }}">{{ ui.icon('package') }}<span class="lbl">Supplies</span></a>
       <a href="{{ url_for('billing') }}" class="{{ 'on' if here == 'billing' }}">{{ ui.icon('receipt') }}<span class="lbl">Billing</span></a>
+      <a href="{{ url_for('packages') }}" class="{{ 'on' if here == 'packages' }}">{{ ui.icon('package') }}<span class="lbl">Billing packages</span></a>
       <a href="{{ url_for('messages') }}" class="{{ 'on' if here == 'messages' }}">{{ ui.icon('message') }}<span class="lbl">Patient messages</span></a>
     </nav>
     <div class="nav-label">Oversight</div>
@@ -43,7 +44,7 @@
     </div>
     {% endif %}
     <div class="side-foot">
-      Admin work only. Agents never read or change diagnoses, orders or medication records.
+      Admin work only. Agents never diagnose or prescribe; medicines reach a bill only after staff record them.
       {% if on_vercel %}<br><br>Demo data. It resets when the server restarts.{% endif %}
       <form method="post" action="{{ url_for('reset') }}" onsubmit="return confirm('Reset all demo data?')">
         <button class="btn quiet small">Reset demo data</button></form>

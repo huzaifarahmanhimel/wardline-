@@ -283,8 +283,10 @@ def appointment_action(aid, action):
         if action == "cancel":
             db.write(con, actor(), "UPDATE slots SET status='free' WHERE id=?", (a["slot_id"],))
         db.log(con, actor(), status, "appointments", aid, "")
+        if action == "complete":
+            AGENTS["billing"].run(con)  # the visit bill, with the clinic package and any extras, is made right away
         con.commit()
-        flash(f"Visit marked {status}")
+        flash(f"Visit marked {status}" + (". Bill created automatically" if action == "complete" else ""))
     con.close()
     return back("schedule")
 
@@ -389,6 +391,57 @@ def receive_po(po_id):
         flash("Delivery received and stock updated")
     con.close()
     return back("supplies")
+
+
+@app.route("/packages")
+def packages():
+    con = db.connect()
+    rows = con.execute("SELECT k.*, i.item, i.category, i.unit, i.price FROM packages k JOIN inventory i ON i.id=k.item_id "
+                       "ORDER BY k.scope, CASE k.trigger WHEN 'admission' THEN 0 WHEN 'daily' THEN 1 ELSE 2 END, i.item").fetchall()
+    wards = {f"ward:{w['code']}": f"{w['code']} · {w['name']}" for w in con.execute("SELECT * FROM wards")}
+    clinics = {f"clinic:{c['clinic']}": c["clinic"] for c in con.execute("SELECT DISTINCT clinic FROM providers")}
+    catalog = con.execute("SELECT * FROM inventory WHERE price IS NOT NULL AND category != 'Medicine' ORDER BY category, item").fetchall()
+    con.close()
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["scope"], {}).setdefault(r["trigger"], []).append(r)
+    scopes = list(wards.items()) + list(clinics.items())
+    return render_template("packages.html", groups=groups, scopes=scopes, catalog=catalog)
+
+
+@app.post("/packages/add")
+def package_add():
+    con = db.connect()
+    scope, trig = request.form.get("scope", ""), request.form.get("trigger", "")
+    item = con.execute("SELECT * FROM inventory WHERE id=? AND price IS NOT NULL", (request.form.get("item_id", type=int),)).fetchone()
+    qty = request.form.get("qty", type=int) or 0
+    ok_trig = ("admission", "daily") if scope.startswith("ward:") else ("visit",)
+    if item and 1 <= qty <= 100 and trig in ok_trig:
+        db.write(con, actor(), "INSERT INTO packages (scope, trigger, item_id, qty) VALUES (?,?,?,?)", (scope, trig, item["id"], qty))
+        db.log(con, actor(), "package added", "packages", None, f"{scope} {trig}: {qty} × {item['item']}")
+        con.commit()
+        flash(f"Added {qty} × {item['item']} to the {trig} package")
+    else:
+        flash("Pick an item, a quantity from 1 to 100, and when it applies")
+    con.close()
+    return redirect(url_for("packages") + "#" + scope.replace(":", "-").replace(" ", "-"))
+
+
+@app.post("/packages/<int:kid>/<action>")
+def package_change(kid, action):
+    con = db.connect()
+    k = con.execute("SELECT k.*, i.item FROM packages k JOIN inventory i ON i.id=k.item_id WHERE k.id=?", (kid,)).fetchone()
+    if k and action == "remove":
+        db.write(con, actor(), "DELETE FROM packages WHERE id=?", (kid,))
+        db.log(con, actor(), "package removed", "packages", kid, f"{k['scope']} {k['trigger']}: {k['item']}")
+    elif k and action == "qty":
+        q = request.form.get("qty", type=int) or 0
+        if 1 <= q <= 100:
+            db.write(con, actor(), "UPDATE packages SET qty=? WHERE id=?", (q, kid))
+            db.log(con, actor(), "package changed", "packages", kid, f"{k['scope']} {k['trigger']}: {k['item']} now {q}")
+    con.commit()
+    con.close()
+    return redirect(url_for("packages") + ("#" + k["scope"].replace(":", "-").replace(" ", "-") if k else ""))
 
 
 @app.route("/billing")

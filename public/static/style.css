@@ -585,3 +585,21 @@ a.next-card:hover { background: var(--raised); }
   .issue select, .issue input, .issue .btn { flex: 1 1 100%; width: 100%; }
   .lines.pending { margin: 12px; width: calc(100% - 24px); }
 }
+
+/* ---------- automatic billing */
+.auto-note { display: flex; gap: 8px; align-items: center; margin: 0; padding: 0 20px 16px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.auto-note .icon { color: var(--accent); }
+.tag-auto { color: var(--accent); background: var(--accent-wash); height: 18px; font-size: 11px; margin-left: 4px; }
+.pk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; align-items: start; }
+.pk-trig { padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.pk-trig-head { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-2); margin-bottom: 6px; }
+.pk-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.pk-name { flex: 1; min-width: 0; font-size: 13.5px; }
+.pk-name .mono { font-size: 11.5px; }
+.pk-qty input { width: 64px; height: 30px; text-align: right; }
+.pk-empty { font-size: 12.5px; padding: 4px 0; }
+.pk-add { display: flex; gap: 6px; flex-wrap: wrap; padding: 12px 20px 16px; }
+.pk-add select:first-of-type { flex: 1 1 200px; }
+.pk-add select, .pk-add input { height: 30px; font-size: 13px; width: auto; }
+.pk-add input { width: 60px; }
+@media (max-width: 760px) { .pk-grid { grid-template-columns: 1fr; } }
