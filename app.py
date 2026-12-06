@@ -1,3 +1,5 @@
+import math
+import json
 """Wardline: hospital operations console with rule-based admin agents.
 
 Run:  python app.py        then open http://127.0.0.1:5000
@@ -418,23 +420,138 @@ def do_discharge(adm_id):
     return back("beds")
 
 
-@app.route("/staffing")
-def staffing():
-    con = db.connect()
+def roster_state(con):
+    """Everything the staffing page needs, computed live so a manual change shows up at once."""
     start = date.today()
     days = [start + timedelta(days=i) for i in range(7)]
+    dk = [d.isoformat() for d in days]
     wards = con.execute("SELECT * FROM wards").fetchall()
-    staff = con.execute("SELECT s.*, w.code wcode FROM staff s JOIN wards w ON w.id=s.ward_id ORDER BY s.ward_id, s.role DESC, s.name").fetchall()
-    shifts = {(r["staff_id"], r["day"]): r["kind"] for r in con.execute(
-        "SELECT * FROM shifts WHERE day BETWEEN ? AND ?", (days[0].isoformat(), days[-1].isoformat()))}
-    leave = {(r["staff_id"], r["day"]) for r in con.execute("SELECT * FROM leave")}
-    gaps = con.execute("SELECT * FROM exceptions WHERE kind='shortfall' AND status='open' ORDER BY id").fetchall()
-    con.close()
+    staff = con.execute("SELECT s.*, w.code wcode, w.name wname FROM staff s JOIN wards w ON w.id=s.ward_id "
+                        "ORDER BY s.ward_id, s.role DESC, s.name").fetchall()
+    rows = con.execute("SELECT * FROM shifts WHERE day BETWEEN ? AND ?", (dk[0], dk[-1])).fetchall()
+    prev_night = {r["staff_id"] for r in con.execute(
+        "SELECT staff_id FROM shifts WHERE day=? AND kind='night'", ((start - timedelta(days=1)).isoformat(),))}
+    shifts = {(r["staff_id"], r["day"]): {"kind": r["kind"], "ward": r["ward_id"]} for r in rows}
+    leave = {(r["staff_id"], r["day"]) for r in con.execute("SELECT * FROM leave WHERE day BETWEEN ? AND ?", (dk[0], dk[-1]))}
+    occ = {r["ward_id"]: r["c"] for r in con.execute("SELECT ward_id, COUNT(*) c FROM beds WHERE status='occupied' GROUP BY ward_id")}
+    count = defaultdict(int)
+    for (sid, _), v in shifts.items():
+        count[sid] += 1
+    wcode = {w["id"]: w["code"] for w in wards}
+
+    def warnings(s, ds, kind):
+        """Rules a nurse would break by working this shift. Staff can still override."""
+        out = []
+        i = dk.index(ds)
+        if (s["id"], ds) in leave:
+            out.append("On leave that day")
+        mine = shifts.get((s["id"], ds))
+        extra = 0 if mine else 1
+        if count[s["id"]] + extra > s["max_shifts"]:
+            out.append(f"Over the {s['max_shifts']}-shift weekly cap")
+        before = shifts.get((s["id"], dk[i - 1])) if i else ({"kind": "night"} if s["id"] in prev_night else None)
+        if kind == "day" and before and before["kind"] == "night":
+            out.append("Worked the night before, needs rest")
+        after = shifts.get((s["id"], dk[i + 1])) if i < 6 else None
+        if kind == "night" and after and after["kind"] == "day":
+            out.append("Has a day shift the next morning")
+        return out
+
+    cover = []
+    gaps = []
+    for w in wards:
+        need = max(1, math.ceil(occ.get(w["id"], 0) / w["nurse_ratio"]))
+        row = {"ward": w, "need": need, "cells": []}
+        for d, ds in zip(days, dk):
+            cell = {}
+            for kind in ("day", "night"):
+                on = [s for s in staff if shifts.get((s["id"], ds), {}).get("kind") == kind and shifts[(s["id"], ds)]["ward"] == w["id"]]
+                cell[kind] = {"have": len(on), "names": [s["name"] for s in on]}
+                if len(on) < need:
+                    free = [s for s in staff if (s["id"], ds) not in shifts]
+                    cands = []
+                    for s in free:
+                        warn = warnings(s, ds, kind)
+                        cands.append({"id": s["id"], "name": s["name"], "role": s["role"], "ward": s["wcode"],
+                                      "home": s["ward_id"] == w["id"], "load": count[s["id"]], "cap": s["max_shifts"], "warn": warn})
+                    cands.sort(key=lambda c: (bool(c["warn"]), not c["home"], c["load"]))
+                    gaps.append({"key": f"{w['id']}-{ds}-{kind}", "ward_id": w["id"], "wname": w["name"], "wcode": w["code"],
+                                 "day": ds, "kind": kind, "need": need, "have": len(on), "short": need - len(on),
+                                 "ratio": w["nurse_ratio"], "occ": occ.get(w["id"], 0), "cands": cands[:8]})
+            row["cells"].append(cell)
+        cover.append(row)
+
+    cells = {}
+    for s in staff:
+        for ds in dk:
+            sh = shifts.get((s["id"], ds))
+            cells[f"{s['id']}|{ds}"] = {"kind": sh["kind"] if sh else ("leave" if (s["id"], ds) in leave else "off"),
+                                         "away": wcode.get(sh["ward"]) if sh and sh["ward"] != s["ward_id"] else None,
+                                         "warn": {k: warnings(s, ds, k) for k in ("day", "night")}}
+    slots = sum(r["need"] * 14 for r in cover)
+    covered = sum(min(r["need"], c[k]["have"]) for r in cover for c in r["cells"] for k in ("day", "night"))
+    today = dk[0]
+    totals = {"pct": round(covered / slots * 100) if slots else 100, "gaps": sum(g["short"] for g in gaps),
+              "on_day": sum(1 for s in staff if shifts.get((s["id"], today), {}).get("kind") == "day"),
+              "on_night": sum(1 for s in staff if shifts.get((s["id"], today), {}).get("kind") == "night"),
+              "leave": len({sid for sid, _ in leave}), "capped": sum(1 for s in staff if count[s["id"]] >= s["max_shifts"])}
     by_ward = defaultdict(list)
     for s in staff:
         by_ward[s["ward_id"]].append(s)
-    return render_template("staffing.html", days=days, wards=wards, by_ward=by_ward, shifts=shifts, leave=leave,
-                           gaps=gaps, has_roster=bool(shifts))
+    return dict(days=days, dk=dk, wards=wards, staff=staff, staff_js=[dict(s) for s in staff], by_ward=by_ward, cells=cells, count=count,
+                cover=cover, gaps=gaps, totals=totals, has_roster=bool(rows))
+
+
+def settle_gaps(con, who):
+    """Close shortfall exceptions whose shift is now fully covered."""
+    st = roster_state(con)
+    open_keys = {g["key"] for g in st["gaps"]}
+    closed = 0
+    for e in con.execute("SELECT * FROM exceptions WHERE kind='shortfall' AND status='open'").fetchall():
+        gap = json.loads(e["action"] or "{}").get("gap")
+        if gap and f"{gap[0]}-{gap[1]}-{gap[2]}" not in open_keys:
+            db.write(con, who, "UPDATE exceptions SET status='approved', resolved_by=?, resolved_at=? WHERE id=?", (who, iso(now()), e["id"]))
+            closed += 1
+    return closed
+
+
+@app.route("/staffing")
+def staffing():
+    con = db.connect()
+    st = roster_state(con)
+    con.close()
+    return render_template("staffing.html", **st)
+
+
+@app.post("/shifts/set")
+def shift_set():
+    """Staff set one nurse's day to day, night, off or leave. Rules are warnings, not blocks."""
+    sid = request.form.get("staff_id", type=int)
+    ds = request.form.get("day", "")
+    kind = request.form.get("kind")
+    ward = request.form.get("ward_id", type=int)
+    con = db.connect()
+    s = con.execute("SELECT * FROM staff WHERE id=?", (sid,)).fetchone()
+    if not s or kind not in ("day", "night", "off", "leave"):
+        con.close()
+        flash("Could not change that shift")
+        return redirect(url_for("staffing"))
+    who = actor()
+    db.write(con, who, "DELETE FROM shifts WHERE staff_id=? AND day=?", (sid, ds))
+    db.write(con, who, "DELETE FROM leave WHERE staff_id=? AND day=?", (sid, ds))
+    if kind in ("day", "night"):
+        db.write(con, who, "INSERT INTO shifts (staff_id, ward_id, day, kind) VALUES (?,?,?,?)", (sid, ward or s["ward_id"], ds, kind))
+    elif kind == "leave":
+        db.write(con, who, "INSERT INTO leave (staff_id, day) VALUES (?,?)", (sid, ds))
+    w = con.execute("SELECT name FROM wards WHERE id=?", (ward or s["ward_id"],)).fetchone()
+    label = {"day": f"day shift in {w['name']}", "night": f"night shift in {w['name']}", "off": "off", "leave": "on leave"}[kind]
+    db.log(con, who, "rostered", "shifts", sid, f"{s['name']} {label} on {ds}")
+    closed = settle_gaps(con, who)
+    con.commit()
+    con.close()
+    day_txt = datetime.fromisoformat(ds).strftime("%a %d %b")
+    flash(f"{s['name']} is now {label} on {day_txt}" + (f". {closed} gap closed" if closed == 1 else f". {closed} gaps closed" if closed else ""))
+    return redirect(request.form.get("next") or url_for("staffing"))
 
 
 @app.route("/supplies")

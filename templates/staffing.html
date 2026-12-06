@@ -5,46 +5,212 @@
 <div class="page-head">
   <div>
     <h1>Nursing roster, next 7 days</h1>
-    <p class="sub">Built from current occupancy and each ward's nurse ratio. Respects leave, a 5-shift weekly cap and rest after a night shift. Gaps go to the nurse manager.</p>
-  </div>
-  <div class="legend">
-    <span><span class="shift day" style="width:36px;height:18px">Day</span></span>
-    <span><span class="shift night" style="width:36px;height:18px">Night</span></span>
-    <span><span class="shift leave" style="width:36px;height:18px">Leave</span></span>
+    <p class="sub">Tap any shift to change it, or tap a short shift to see who can cover. The agent follows leave, a 5-shift weekly cap and rest after nights, and warns you if a change breaks one.</p>
   </div>
 </div>
 
-{% if gaps %}
+{# ---------- at a glance #}
+<div class="bed-sum">
+  <div class="bs-item bs-static"><span class="bs-n mono {{ 'accent-text' if totals.pct == 100 }}">{{ totals.pct }}%</span><span>Shifts covered this week</span></div>
+  <a class="bs-item" href="#gaps"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.gaps }}">{{ totals.gaps }}</span><span>Nurses short</span></a>
+  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.on_day }}<span class="muted"> / </span>{{ totals.on_night }}</span><span>On today, day / night</span></div>
+  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.leave }}</span><span>On leave this week</span></div>
+  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.capped }}</span><span>At the weekly cap</span></div>
+</div>
+
+{% if not has_roster %}
+<section class="card"><div class="empty">No roster for this week yet. Run the staffing agent to build one.</div></section>
+{% else %}
+
+{# ---------- coverage map: every ward, every shift, have / need #}
 <section class="card" style="margin-bottom:16px">
-  <div class="card-head"><h2>Uncovered shifts</h2><a class="mono muted" href="{{ url_for('exceptions') }}">{{ gaps|length }} open</a></div>
-  <ul class="queue">{% for g in gaps[:6] %}<li><div class="q-sum">{{ g.summary }}</div><div class="q-detail">{{ g.detail }}</div></li>{% endfor %}</ul>
+  <div class="card-head"><h2>Cover by ward</h2><span class="muted cov-key"><i class="ck ok"></i>Covered <i class="ck short"></i>Short, tap to fill</span></div>
+  <div class="cov-wrap">
+    <table class="cov">
+      <tr><th></th>{% for d in days %}<th class="mono {{ 'today' if loop.first }}">{{ d.strftime('%a') }}<br><span>{{ d.strftime('%d') }}</span></th>{% endfor %}</tr>
+      {% for r in cover %}
+      <tr>
+        <th class="cov-w"><span class="code">{{ r.ward.code }}</span><span class="cov-wn">{{ r.ward.name }}</span><span class="mono muted cov-need">needs {{ r.need }}</span></th>
+        {% for c in r.cells %}{% set ds = dk[loop.index0] %}
+        <td>
+          {% for k in ('day', 'night') %}
+          {% set short = c[k].have < r.need %}
+          <button type="button" class="cv {{ 'short' if short else 'ok' }}" {% if short %}data-gap="{{ r.ward.id }}-{{ ds }}-{{ k }}"{% else %}title="{{ c[k].names|join(', ') }}"{% endif %}
+            aria-label="{{ r.ward.name }} {{ k }} {{ ds }}: {{ c[k].have }} of {{ r.need }}">
+            <span class="cv-k">{{ 'D' if k == 'day' else 'N' }}</span><span class="mono">{{ c[k].have }}/{{ r.need }}</span>
+          </button>
+          {% endfor %}
+        </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+
+{% if gaps %}
+<section class="card" id="gaps" style="margin-bottom:16px">
+  <div class="card-head"><h2>Shifts that need cover</h2><span class="mono muted">{{ gaps|length }} shifts · {{ totals.gaps }} nurses</span></div>
+  <ul class="gap-list">
+    {% for g in gaps %}
+    <li class="{{ 'more' if loop.index > 5 }}">
+      <div class="gap-when mono"><b>{{ g.day|dt('%a') }}</b> {{ g.day|dt('%d %b') }}<span class="gap-k {{ g.kind }}">{{ g.kind|capitalize }}</span></div>
+      <div class="gap-what"><span>{{ g.wname }}</span> <span class="muted">is {{ g.short }} {{ 'nurse' if g.short == 1 else 'nurses' }} short · {{ g.have }} of {{ g.need }}</span></div>
+      <div class="gap-go">
+        {% set ok = g.cands|selectattr('warn', 'equalto', [])|list %}
+        <span class="muted gap-n">{{ ok|length }} free to cover</span>
+        <button type="button" class="btn small {{ 'go' if ok else '' }}" data-gap="{{ g.key }}">Find cover</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if gaps|length > 5 %}<button type="button" class="gap-more btn quiet small" id="gapmore">Show all {{ gaps|length }}</button>{% endif %}
 </section>
 {% endif %}
 
-<section class="card">
-  {% if not has_roster %}
-  <div class="empty">No roster for this week yet. Run the staffing agent to build one.</div>
-  {% else %}
-  <table class="roster">
-    <tr><th>Nurse</th>{% for d in days %}<th class="mono">{{ d.strftime('%a %d') }}</th>{% endfor %}<th class="num">Shifts</th></tr>
+{# ---------- roster #}
+<section class="card" id="roster">
+  <div class="card-head roster-tools">
+    <h2>Roster</h2>
+    <div class="tabs bed-filters" role="group" aria-label="Filter by ward">
+      <button class="on" data-ward="all">All</button>
+      {% for w in wards %}<button data-ward="{{ w.id }}" class="mono">{{ w.code }}</button>{% endfor %}
+    </div>
+    <div class="search bed-search">{{ ui.icon('search') }}<input id="nq" placeholder="Find a nurse" aria-label="Find a nurse" autocomplete="off"></div>
+  </div>
+
+  {# desktop: the week as a grid #}
+  <table class="roster roster2">
+    <tr><th>Nurse</th>{% for d in days %}<th class="mono {{ 'today' if loop.first }}">{{ d.strftime('%a %d') }}</th>{% endfor %}<th class="num">Shifts</th></tr>
     {% for w in wards %}
-    <tr class="ward-row"><td colspan="9"><span class="mono">{{ w.code }}</span>&nbsp; {{ w.name }}</td></tr>
+    <tr class="ward-row" data-ward="{{ w.id }}"><td colspan="9"><span class="mono">{{ w.code }}</span>&nbsp; {{ w.name }}</td></tr>
     {% for s in by_ward[w.id] %}
-    {% set ns = namespace(n=0) %}
-    <tr>
+    <tr class="nrow" data-ward="{{ w.id }}" data-q="{{ s.name|lower }}">
       <td><div>{{ s.name }}</div><div class="muted" style="font-size:12px">{{ s.role }}</div></td>
-      {% for d in days %}{% set k = shifts.get((s.id, d.isoformat())) %}
-      <td class="cell">
-        {% if k %}{% set ns.n = ns.n + 1 %}<span class="shift {{ k }}">{{ k|capitalize }}</span>
-        {% elif (s.id, d.isoformat()) in leave %}<span class="shift leave">Leave</span>
-        {% else %}<span class="muted">·</span>{% endif %}
-      </td>
+      {% for ds in dk %}{% set c = cells[s.id ~ '|' ~ ds] %}
+      <td class="cell"><button type="button" class="shift {{ c.kind }} sbtn" data-cell="{{ s.id }}|{{ ds }}">{% if c.kind == 'off' %}·{% else %}{{ c.kind|capitalize }}{% endif %}{% if c.away %}<sup>{{ c.away }}</sup>{% endif %}</button></td>
       {% endfor %}
-      <td class="num mono">{{ ns.n }}</td>
+      <td class="num mono {{ 'cap' if count[s.id] >= s.max_shifts }}">{{ count[s.id] }}<span class="muted">/{{ s.max_shifts }}</span></td>
     </tr>
     {% endfor %}
     {% endfor %}
   </table>
-  {% endif %}
+
+  {# phones: one day at a time #}
+  <div class="roster-m">
+    <div class="day-pick" role="tablist">
+      {% for d in days %}<button type="button" role="tab" data-day="{{ dk[loop.index0] }}" class="{{ 'on' if loop.first }}"><span>{{ d.strftime('%a') }}</span><b class="mono">{{ d.strftime('%d') }}</b></button>{% endfor %}
+    </div>
+    {% for ds in dk %}
+    <div class="day-list" data-day="{{ ds }}" {{ 'hidden' if not loop.first }}>
+      {% for w in wards %}
+      <div class="dl-ward" data-ward="{{ w.id }}">{{ w.code }} · {{ w.name }}</div>
+      {% for s in by_ward[w.id] %}{% set c = cells[s.id ~ '|' ~ ds] %}
+      <button type="button" class="dl-row nrow" data-ward="{{ w.id }}" data-q="{{ s.name|lower }}" data-cell="{{ s.id }}|{{ ds }}">
+        <span><span class="dl-name">{{ s.name }}</span><span class="muted dl-sub">{{ s.role }} · {{ count[s.id] }}/{{ s.max_shifts }} this week</span></span>
+        <span class="shift {{ c.kind }}">{% if c.kind == 'off' %}Off{% else %}{{ c.kind|capitalize }}{% endif %}{% if c.away %}<sup>{{ c.away }}</sup>{% endif %}</span>
+      </button>
+      {% endfor %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
 </section>
+{% endif %}
+
+<div class="dr-backdrop" id="drb" hidden></div>
+<aside class="drawer" id="drawer" aria-modal="true" role="dialog" hidden></aside>
+<form id="setform" method="post" action="{{ url_for('shift_set') }}" hidden>
+  <input name="staff_id"><input name="day"><input name="kind"><input name="ward_id"><input name="next">
+</form>
+
+<script>
+{
+  const STAFF = {{ staff_js|tojson }};
+  const CELLS = {{ cells|tojson }};
+  const GAPS = Object.fromEntries({{ gaps|tojson }}.map(g => [g.key, g]));
+  const byId = Object.fromEntries(STAFF.map(s => [s.id, s]));
+  const drawer = document.getElementById('drawer'), drb = document.getElementById('drb');
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fmt = ds => new Date(ds + 'T00:00').toLocaleDateString('en-GB', {weekday: 'short', day: '2-digit', month: 'short'});
+
+  const close = () => { drawer.hidden = true; drb.hidden = true; drawer.innerHTML = ''; document.body.classList.remove('noscroll'); };
+  const show = html => {
+    drawer.innerHTML = html; drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll');
+    drawer.querySelector('.dr-close').addEventListener('click', close);
+    drawer.querySelectorAll('[data-set]').forEach(b => b.addEventListener('click', () => {
+      const [sid, day, kind, ward] = b.dataset.set.split('|');
+      const f = document.getElementById('setform');
+      f.staff_id.value = sid; f.day.value = day; f.kind.value = kind; f.ward_id.value = ward || '';
+      f.next.value = location.pathname + (document.querySelector('.day-pick .on') ? '?d=' + document.querySelector('.day-pick .on').dataset.day : '');
+      b.disabled = true; f.submit();
+    }));
+    drawer.querySelector('.dr-close').focus();
+  };
+  drb.addEventListener('click', close);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  const head = (sub, title) => `<div class="dr-head"><div><div class="mono muted">${sub}</div><h2 class="dr-title">${title}</h2></div>
+    <button class="btn small quiet dr-close" aria-label="Close">{{ ui.icon('x')|replace('\n', '') }}</button></div>`;
+
+  // one nurse, one day
+  const openCell = key => {
+    const [sid, day] = key.split('|'); const s = byId[sid]; const c = CELLS[key];
+    const opt = (kind, label, hint) => {
+      const warn = (kind === 'day' || kind === 'night') ? c.warn[kind] : [];
+      const cur = c.kind === kind;
+      return `<button type="button" class="sh-opt ${cur ? 'cur' : ''} ${warn.length ? 'warned' : ''}" data-set="${sid}|${day}|${kind}" ${cur ? 'disabled' : ''}>
+        <span class="shift ${kind}">${kind === 'off' ? '·' : label}</span>
+        <span class="sh-txt"><b>${label}</b><span class="muted">${cur ? 'Current' : hint}</span>
+        ${warn.map(w => `<span class="sh-warn">${esc(w)}</span>`).join('')}</span></button>`;
+    };
+    show(head(`${esc(s.wname)} · ${fmt(day)}`, esc(s.name)) +
+      `<p class="dr-p">${esc(s.role)}. ${CELLS_COUNT[sid]} of ${s.max_shifts} shifts this week.${c.away ? ' Covering ward ' + esc(c.away) + ' this day.' : ''}</p>
+       <div class="sh-opts">${opt('day', 'Day', '08:00 to 20:00')}${opt('night', 'Night', '20:00 to 08:00')}${opt('off', 'Off', 'Not working')}${opt('leave', 'Leave', 'Booked off, the agent skips this day')}</div>
+       <p class="muted dr-small" style="margin-top:12px">Warnings never block you. The change is logged under your name.</p>`);
+  };
+  const CELLS_COUNT = {};
+  STAFF.forEach(s => CELLS_COUNT[s.id] = Object.entries(CELLS).filter(([k, v]) => k.startsWith(s.id + '|') && (v.kind === 'day' || v.kind === 'night')).length);
+
+  // one short shift, who can cover it
+  const openGap = key => {
+    const g = GAPS[key]; if (!g) return;
+    const rows = g.cands.map(c => `<div class="cand ${c.warn.length ? 'warned' : ''}">
+        <div><div>${esc(c.name)} <span class="tag ${c.home ? '' : 'float'}">${c.home ? 'This ward' : 'Float from ' + esc(c.ward)}</span></div>
+        <div class="muted dr-small">${esc(c.role)} · ${c.load}/${c.cap} this week</div>
+        ${c.warn.map(w => `<div class="sh-warn">${esc(w)}</div>`).join('')}</div>
+        <button type="button" class="btn small ${c.warn.length ? '' : 'go'}" data-set="${c.id}|${g.day}|${g.kind}|${g.ward_id}">Assign</button></div>`).join('');
+    show(head(`${fmt(g.day)} · ${g.kind} shift`, esc(g.wname)) +
+      `<div class="gap-meter"><div><b class="mono">${g.have}</b><span class="muted"> of ${g.need} nurses</span></div>
+        <span class="muted dr-small">${g.occ} occupied beds at 1:${g.ratio}</span></div>
+       <h3 class="dr-h3">Who can cover <span class="muted">· best first</span></h3>
+       ${rows || '<p class="dr-p">No one is free that day. Call agency cover.</p>'}
+       <p class="muted dr-small" style="margin-top:12px">Ward nurses with no rule problems come first, then float nurses from other wards.</p>`);
+  };
+
+  document.querySelectorAll('[data-gap]').forEach(b => b.addEventListener('click', () => openGap(b.dataset.gap)));
+  document.querySelectorAll('[data-cell]').forEach(b => b.addEventListener('click', () => openCell(b.dataset.cell)));
+  const more = document.getElementById('gapmore');
+  if (more) more.addEventListener('click', () => { document.querySelector('.gap-list').classList.add('all'); more.remove(); });
+
+  // ward filter + search
+  let ward = 'all';
+  const apply = () => {
+    const q = (document.getElementById('nq') || {value: ''}).value.trim().toLowerCase();
+    document.querySelectorAll('.nrow').forEach(r => r.hidden = !((ward === 'all' || r.dataset.ward === ward) && (!q || r.dataset.q.includes(q))));
+    document.querySelectorAll('.ward-row, .dl-ward').forEach(r => r.hidden = !(ward === 'all' || r.dataset.ward === ward) || !!q);
+  };
+  document.querySelectorAll('.roster-tools [data-ward]').forEach(b => b.addEventListener('click', () => {
+    ward = b.dataset.ward; document.querySelectorAll('.roster-tools [data-ward]').forEach(x => x.classList.toggle('on', x === b)); apply();
+  }));
+  const nq = document.getElementById('nq'); if (nq) nq.addEventListener('input', apply);
+
+  // phone day picker
+  const pickDay = day => {
+    document.querySelectorAll('.day-pick button').forEach(b => b.classList.toggle('on', b.dataset.day === day));
+    document.querySelectorAll('.day-list').forEach(l => l.hidden = l.dataset.day !== day);
+  };
+  document.querySelectorAll('.day-pick button').forEach(b => b.addEventListener('click', () => pickDay(b.dataset.day)));
+  const d0 = new URLSearchParams(location.search).get('d'); if (d0) pickDay(d0);
+}
+</script>
 {% endblock %}

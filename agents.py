@@ -196,7 +196,7 @@ class StaffingAgent:
                                         f"{w['name']} {kind} shift on {d:%a %d %b} is {need - assigned} {'nurse' if need - assigned == 1 else 'nurses'} short",
                                         f"Needs {need} for {occupied} occupied beds at 1:{w['nurse_ratio']}. "
                                         f"Covered {assigned}. Arrange agency cover or a float nurse.",
-                                        {"type": "ack"})
+                                        {"type": "ack", "gap": [w["id"], ds, kind]})
         total = sum(count.values())
         log(con, self.key, "rostered", "shifts", None, f"{total} shifts over 7 days, {gaps} gaps")
         return f"Roster built: {total} shifts over 7 days, {gaps} shifts short"
