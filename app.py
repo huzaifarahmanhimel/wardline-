@@ -104,13 +104,25 @@ def _initials(name):
     return "".join(p[0] for p in parts[:2]).upper()
 
 
-import hashlib as _hl
-ASSET_V = _hl.md5(b"".join((Path(__file__).parent / "public" / "static" / f).read_bytes()
-                          for f in ("style.css", "voice.js"))).hexdigest()[:8]
+def _asset_version():
+    """A short tag that changes with every deploy. On Vercel the static files aren't bundled with the function,
+    so use the deploy's commit; locally hash the files. Never fail: a missing tag must not take the site down."""
+    sha = os.environ.get("VERCEL_GIT_COMMIT_SHA") or os.environ.get("VERCEL_DEPLOYMENT_ID")
+    if sha:
+        return sha[:8]
+    try:
+        import hashlib
+        folder = Path(__file__).parent / "public" / "static"
+        return hashlib.md5(b"".join((folder / f).read_bytes() for f in ("style.css", "voice.js"))).hexdigest()[:8]
+    except Exception:
+        return str(int(datetime.now().timestamp()) // 3600)
+
+
+ASSET_V = _asset_version()
 
 
 @app.context_processor
-def _asset_version():
+def _asset_version_ctx():
     # new file contents → new URL, so browsers never mix a fresh page with an old stylesheet
     return {"asset_v": ASSET_V}
 
