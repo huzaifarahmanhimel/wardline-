@@ -1174,3 +1174,5 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .bp-main { flex-direction: column; align-items: stretch; padding: 16px; }
   .bp-qr { display: none; }
 }
+.pr-new { margin-left: 6px; font-size: 11px; color: var(--warn); }
+.chip.chip-todo { color: var(--warn); border-color: rgba(240,160,60,.35); }

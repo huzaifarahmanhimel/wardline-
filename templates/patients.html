@@ -27,7 +27,8 @@
       <span class="av {{ 'av-f' if r.gender == 'Female' else '' }}">{{ r.name|initials }}</span>
       <div class="pr-main">
         <div class="pr-name">{{ r.name }} {{ ui.band(r.mrn) }}</div>
-        <div class="pr-sub">{{ r.gender }}, {{ ((today - (r.dob|todate)).days // 365) }} · {{ r.district }} · {{ r.payer }}</div>
+        {% set born = r.dob|todate %}
+        <div class="pr-sub">{{ [r.gender, ((today - born).days // 365) if born else None, r.district, r.payer]|select|join(' · ') }}{% if not born and not r.gender %}<span class="pr-new">Details pending</span>{% endif %}</div>
       </div>
       <div class="pr-state">
         {% if r.bed %}<span class="chip chip-admitted"><span class="dot"></span>Bed {{ r.bed }}</span>

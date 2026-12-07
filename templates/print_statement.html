@@ -11,7 +11,7 @@
   <div class="box">
     <div class="lbl">Patient</div>
     <div><strong>{{ p.name }}</strong><span class="band">{{ p.mrn }}</span></div>
-    <div>{{ age }} years · <span class="mono">{{ p.phone }}</span></div>
+    <div>{% if age is not none %}{{ age }} years · {% endif %}<span class="mono">{{ p.phone }}</span></div>
   </div>
   <div class="box">
     <div class="lbl">Insurance</div>

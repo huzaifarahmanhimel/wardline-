@@ -106,7 +106,10 @@ def _initials(name):
 
 @app.template_filter("todate")
 def _todate(s):
-    return date.fromisoformat(s[:10])
+    try:
+        return date.fromisoformat(s[:10]) if s else None
+    except ValueError:
+        return None
 
 
 @app.template_filter("ago")
@@ -996,7 +999,11 @@ def amount_words(n):
 
 
 def age(dob):
-    d = date.fromisoformat(dob)
+    """Age in whole years, or None when the birth date isn't recorded (for example, registered by the chatbot)."""
+    try:
+        d = date.fromisoformat(dob[:10])
+    except (TypeError, ValueError):
+        return None
     t = date.today()
     return t.year - d.year - ((t.month, t.day) < (d.month, d.day))
 
@@ -1201,12 +1208,12 @@ def patient(pid):
                status=status, journey=journey(con, p, bills, pays), actions=next_actions(con, p, totals, status, stay),
                rel=reliability(con, pid), spend=spend_breakdown(bills), cover=cover_days(p),
                qr=qr_svg(url_for("patient", pid=pid, _external=True)),
-               member_years=round((date.today() - date.fromisoformat(p["registered_at"])).days / 365, 1))
+               member_years=round((date.today() - date.fromisoformat((p["registered_at"] or date.today().isoformat())[:10])).days / 365, 1))
     con.close()
     return render_template("patient.html", **ctx)
 
 
-PROFILE_FIELDS = ["phone", "gender", "district", "address", "language", "channel", "emergency_name", "emergency_relation",
+PROFILE_FIELDS = ["dob", "phone", "gender", "district", "address", "language", "channel", "emergency_name", "emergency_relation",
                   "emergency_phone", "admin_note"]
 
 
@@ -1219,6 +1226,12 @@ def patient_edit(pid):
         return redirect(url_for("patients"))
     if request.method == "POST":
         vals = {f: " ".join((request.form.get(f) or "").split())[:160] or None for f in PROFILE_FIELDS}
+        if "dob" in vals and vals["dob"]:
+            try:
+                if not date(1900, 1, 1) <= date.fromisoformat(vals["dob"]) <= date.today():
+                    raise ValueError
+            except ValueError:
+                vals["dob"] = p["dob"]
         changed = [f.replace("_", " ") for f in PROFILE_FIELDS if (vals[f] or None) != (p[f] or None)]
         db.write(con, actor(), "UPDATE patients SET " + ", ".join(f"{f}=?" for f in PROFILE_FIELDS) + " WHERE id=?",
                  [vals[f] for f in PROFILE_FIELDS] + [pid])
@@ -1229,7 +1242,7 @@ def patient_edit(pid):
         flash("Profile saved" if changed else "Nothing changed")
         return redirect(url_for("patient", pid=pid))
     con.close()
-    return render_template("patient_edit.html", p=p, relations=db.RELATIONS, districts=sorted(set(db.DISTRICTS)))
+    return render_template("patient_edit.html", p=p, relations=db.RELATIONS, districts=sorted(set(db.DISTRICTS)), today_iso=date.today().isoformat())
 
 
 @app.route("/patients/<int:pid>/card")

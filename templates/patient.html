@@ -10,9 +10,10 @@
       <h1>{{ p.name }}</h1>
       <div class="chips">
         <span class="chip chip-{{ status.key }}"><span class="dot"></span>{{ status.label }}</span>
-        <span class="chip">{{ p.gender }}, {{ age }}</span>
-        <span class="chip">{{ p.language }} speaker</span>
-        <span class="chip">{{ ui.icon('pin') }}{{ p.district }}</span>
+        {% if p.gender or age is not none %}<span class="chip">{{ [p.gender, (age ~ '') if age is not none else None]|select|join(', ') }}</span>{% endif %}
+        {% if p.language %}<span class="chip">{{ p.language }} speaker</span>{% endif %}
+        {% if p.district %}<span class="chip">{{ ui.icon('pin') }}{{ p.district }}</span>{% endif %}
+        {% if not p.dob %}<a class="chip chip-todo" href="{{ url_for('patient_edit', pid=p.id) }}">Add birth date and details</a>{% endif %}
       </div>
       <div class="muted hero-since">Patient since {{ p.registered_at|dt('%B %Y') }} · {{ member_years }} {{ 'year' if member_years == 1 else 'years' }} with the hospital</div>
     </div>
@@ -22,7 +23,7 @@
     <div class="wb-strip">
       <div class="wb-info">
         <div class="wb-name">{{ p.name }}</div>
-        <div class="wb-row mono">MRN {{ p.mrn }} · DOB {{ p.dob|dt('%d %b %Y') }}</div>
+        <div class="wb-row mono">MRN {{ p.mrn }} · DOB {{ p.dob|dt('%d %b %Y') if p.dob else 'not recorded' }}</div>
         <div class="wb-row mono">{{ p.payer }}</div>
       </div>
       <div class="wb-qr">{{ qr|safe }}</div>
@@ -58,7 +59,7 @@
     <div class="fact-head">{{ ui.icon('phone') }}<h2>Contact</h2></div>
     <dl class="kv">
       <dt>Phone</dt><dd class="mono"><a class="go-link" href="tel:{{ p.phone }}">{{ p.phone }}</a></dd>
-      <dt>Reach by</dt><dd>{{ p.channel }} in {{ p.language }}</dd>
+      <dt>Reach by</dt><dd>{{ p.channel or 'SMS' }} in {{ p.language or 'Bangla' }}</dd>
       <dt>Address</dt><dd>{{ p.address }}</dd>
     </dl>
   </section>

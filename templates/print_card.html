@@ -22,7 +22,7 @@
   <div>
     <div class="pc-name">{{ p.name }}</div>
     <div class="pc-mrn">MRN {{ p.mrn }}</div>
-    <div class="pc-row">{{ p.gender }} · DOB {{ p.dob|dt('%d %b %Y') }}</div>
+    <div class="pc-row">{{ [p.gender, 'DOB ' ~ (p.dob|dt('%d %b %Y')) if p.dob else 'DOB not recorded']|select|join(' · ') }}</div>
     <div class="pc-row">{{ p.payer }}{% if p.policy_no %} · {{ p.policy_no }}{% endif %}</div>
     {% if p.emergency_phone %}<div class="pc-row">Emergency: {{ p.emergency_name }} ({{ p.emergency_relation }}) {{ p.emergency_phone }}</div>{% endif %}
   </div>
