@@ -1426,7 +1426,7 @@ def messages():
                             "AND patient_id IN (SELECT patient_id FROM chat_sessions)", (date.today().isoformat(),)).fetchone()["c"]
     con.close()
     chat_url = url_for("chat_page", _external=True)
-    tg = {"token": bool(tg_token()), "name": tg_bot_name() if tg_token() else None}
+    tg = {"token": bool(tg_token()), "name": tg_bot_name() if tg_token() else None, "status": tg_status()}
     return render_template("messages.html", threads=threads_list, totals=totals, patients=[dict(p) for p in patients],
                            quick=quick, open_pid=request.args.get("p", type=int), chats=chats, chat_url=chat_url,
                            chat_qr=qr_svg(chat_url), tg=tg, bot_today=bot_today)
@@ -1692,6 +1692,36 @@ def tg_send(chat_id, reply):
     return tg_call("sendMessage", {"chat_id": chat_id, "text": reply["text"], "reply_markup": markup})
 
 
+def tg_hook_url():
+    """Always point Telegram at the public production address. Per-deployment Vercel links are locked behind a login."""
+    prod = (os.environ.get("TELEGRAM_PUBLIC_URL") or os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or "").strip().rstrip("/")
+    if prod:
+        if not prod.startswith("http"):
+            prod = "https://" + prod
+        return prod + url_for("telegram_hook")
+    return url_for("telegram_hook", _external=True, _scheme="https")
+
+
+def tg_status():
+    """What Telegram itself says about the connection, for the Messages page."""
+    if not tg_token():
+        return None
+    info = tg_call("getWebhookInfo", {}, timeout=4)
+    if not info.get("ok"):
+        return {"state": "bad", "text": "Telegram rejected the token. Check TELEGRAM_BOT_TOKEN in Vercel: " + str(info.get("description", ""))[:120]}
+    r = info["result"]
+    want = tg_hook_url()
+    if not r.get("url"):
+        return {"state": "off", "text": "Not connected yet. Press Connect Telegram."}
+    if r.get("url") != want:
+        return {"state": "off", "text": f"Connected to an old address ({r['url'][:60]}). Press Reconnect Telegram."}
+    if r.get("last_error_message"):
+        when = datetime.fromtimestamp(r.get("last_error_date", 0)).strftime("%H:%M")
+        hint = " Vercel Deployment Protection is blocking Telegram: turn it off for production, or set TELEGRAM_PUBLIC_URL." if "401" in r["last_error_message"] or "403" in r["last_error_message"] else ""
+        return {"state": "bad", "text": f"Telegram couldn't reach the site at {when}: {r['last_error_message']}.{hint} {r.get('pending_update_count', 0)} messages waiting."}
+    return {"state": "ok", "text": f"Connected. Telegram is delivering messages to {want}."}
+
+
 def tg_bot_name():
     if tg_token() and tg_token() not in _tg_name:
         r = tg_call("getMe", {}, timeout=4)
@@ -1733,10 +1763,10 @@ def telegram_setup():
     if not tg_token():
         flash("Add TELEGRAM_BOT_TOKEN in Vercel first, then redeploy")
         return redirect(url_for("messages"))
-    url = url_for("telegram_hook", _external=True, _scheme="https")
-    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message"], "drop_pending_updates": True})
+    url = tg_hook_url()
+    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message"], "drop_pending_updates": False})
     name = tg_bot_name()
-    flash(f"Telegram connected. Patients can message @{name}" if r.get("ok") and name else f"Telegram said: {r.get('description', 'no answer')}")
+    flash(f"Telegram connected to {url}. Patients can message @{name}" if r.get("ok") and name else f"Telegram said: {r.get('description', 'no answer')}")
     return redirect(url_for("messages"))
 
 

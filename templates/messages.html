@@ -32,6 +32,7 @@
           <span class="muted bp-tg">Telegram: add <span class="mono">TELEGRAM_BOT_TOKEN</span> in Vercel to switch it on</span>
         {% endif %}
       </div>
+      {% if tg.status %}<div class="tg-status tg-{{ tg.status.state }}"><span class="dot"></span>{{ tg.status.text }}</div>{% endif %}
     </div>
     {% if chat_qr %}<div class="bp-qr" title="Scan to open the patient chat on a phone">{{ chat_qr|safe }}<span class="muted">Scan to try on a phone</span></div>{% endif %}
   </div>
