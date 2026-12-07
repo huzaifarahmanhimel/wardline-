@@ -1703,13 +1703,21 @@ def tg_hook_url():
 
 
 def tg_status():
-    """What Telegram itself says about the connection, for the Messages page."""
+    """What Telegram itself says about the connection, for the Messages page. Never breaks the page."""
+    try:
+        return _tg_status()
+    except Exception as e:
+        app.logger.warning("telegram status: %s", e)
+        return {"state": "off", "text": "Couldn't ask Telegram for the connection status just now."}
+
+
+def _tg_status():
     if not tg_token():
         return None
     info = tg_call("getWebhookInfo", {}, timeout=4)
     if not info.get("ok"):
         return {"state": "bad", "text": "Telegram rejected the token. Check TELEGRAM_BOT_TOKEN in Vercel: " + str(info.get("description", ""))[:120]}
-    r = info["result"]
+    r = info.get("result") or {}
     want = tg_hook_url()
     if not r.get("url"):
         return {"state": "off", "text": "Not connected yet. Press Connect Telegram."}
