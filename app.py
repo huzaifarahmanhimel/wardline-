@@ -207,6 +207,11 @@ def overview():
         w["h"] = round(w["n"] / scale * 100, 1)
 
     visits_today = week[-1]["n"]
+    prev_week = con.execute("SELECT COUNT(*) c FROM appointments WHERE date(start) BETWEEN ? AND ? AND status NOT IN ('cancelled')",
+                            ((today_d - timedelta(days=13)).isoformat(), (today_d - timedelta(days=7)).isoformat())).fetchone()["c"]
+    busiest = max(week, key=lambda w: w["n"])
+    week_stats = {"total": sum(w["n"] for w in week), "avg": round(sum(w["n"] for w in week) / 7), "busiest": busiest,
+                  "prev": prev_week, "change": round((sum(w["n"] for w in week) - prev_week) / prev_week * 100) if prev_week else None}
     stats = {
         "occupied": counts.get("occupied", 0), "total_beds": total_beds,
         "occupancy": round(counts.get("occupied", 0) / total_beds * 100) if total_beds else 0,
@@ -254,7 +259,7 @@ def overview():
     hour = now().hour
     greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 17 else "Good evening"
     return render_template("overview.html", stats=stats, exceptions=exceptions, activity=activity, board=board,
-                           week=week, scale=scale, board_cols=board_cols, clinics=clinics, todo=todo,
+                           week=week, scale=scale, board_cols=board_cols, clinics=clinics, todo=todo, week_stats=week_stats,
                            greet=greet, open_exc=open_exc)
 
 

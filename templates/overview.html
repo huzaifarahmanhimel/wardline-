@@ -113,11 +113,43 @@
       </ul>
     </section>
 
-    <div class="pair">
-      {# 5. Weekly visits chart #}
-      <section class="card">
-        <div class="card-head flat"><h2>Outpatient visits, last 7 days</h2><span class="mono muted">{{ week|sum(attribute='n') }} total</span></div>
-        <div class="chart">
+    {# 5. Clinic availability: one card per doctor #}
+    <section class="card">
+      <div class="card-head flat"><h2>Clinic availability</h2>
+        <div class="cl-key muted"><span><i class="s"></i>Seen</span><span><i class="w"></i>Waiting</span><span><i class="b"></i>To come</span><span><i></i>Open</span></div>
+      </div>
+      <div class="docs">
+        {% for c in clinics %}
+        <div class="doc-card {{ 'busy' if c.waiting >= 3 }}">
+          <a class="dc-main" href="{{ url_for('schedule', doc=c.p.id) }}">
+            <span class="dc-top">
+              <span class="av">{{ c.p.name|initials }}</span>
+              <span class="dc-who"><span class="nm">{{ c.p.name }}</span><span class="meta">{{ c.p.clinic }} · {{ c.p.room }}</span></span>
+            </span>
+            <span class="dc-nums">
+              <span><b class="mono {{ 'warn-t' if c.waiting }}">{{ c.waiting }}</b>waiting</span>
+              <span><b class="mono">{{ c.seen }}</b>seen</span>
+              <span><b class="mono">{{ c.booked }}</b>to come</span>
+              <span><b class="mono accent-text">{{ c.left }}</b>open</span>
+            </span>
+            <span class="cl-bar" title="{{ c.seen }} seen, {{ c.waiting }} waiting, {{ c.booked }} to come, {{ c.left }} open">
+              <i class="s" style="width:{{ c.bar[0] }}%"></i><i class="w" style="width:{{ c.bar[1] }}%"></i><i class="b" style="width:{{ c.bar[2] }}%"></i>
+            </span>
+          </a>
+          <div class="dc-foot">
+            <span class="mono muted">{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}</span>
+            {% if c.next %}<a class="btn small" href="{{ url_for('schedule', date=c.next[:10], doc=c.p.id, slot=c.next_slot) }}">Book</a>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    {# 6. Weekly visits: chart plus the numbers that matter #}
+    <section class="card">
+      <div class="card-head flat"><h2>Outpatient visits, last 7 days</h2><a class="mono muted" href="{{ url_for('schedule') }}">Schedule</a></div>
+      <div class="wk">
+        <div class="chart wk-chart">
           <div class="bars">
             {% for g in range(0, scale + 1, scale // 4 if scale >= 20 else 5) %}
               <div class="grid" style="bottom:{{ g / scale * 100 }}%"></div>
@@ -130,39 +162,14 @@
           </div>
           <div class="xl"><span></span>{% for w in week %}<span class="{{ 'now' if loop.last }}">{{ 'Today' if loop.last else w.day.strftime('%a') }}</span>{% endfor %}</div>
         </div>
-      </section>
-
-      {# 6. Clinic availability #}
-      <section class="card">
-        <div class="card-head flat"><h2>Clinic availability</h2><span class="mono muted">Today</span></div>
-        <ul class="clinics2">
-          {% for c in clinics %}
-          <li>
-            <a class="cl-main" href="{{ url_for('schedule', doc=c.p.id) }}">
-              <span class="av">{{ c.p.name|initials }}</span>
-              <span class="cl-body">
-                <span class="cl-top"><span class="nm">{{ c.p.name }}</span>
-                  {% if c.waiting %}<span class="cl-st warn"><span class="dot warn"></span>{{ c.waiting }} waiting</span>
-                  {% elif c.left %}<span class="cl-st"><span class="dot ok"></span>{{ c.left }} open</span>
-                  {% else %}<span class="cl-st muted"><span class="dot"></span>Full today</span>{% endif %}
-                </span>
-                <span class="meta">{{ c.p.clinic }} · {{ c.p.room }}</span>
-                <span class="cl-bar" title="{{ c.seen }} seen, {{ c.waiting }} waiting, {{ c.booked }} still to come, {{ c.left }} open">
-                  <i class="s" style="width:{{ c.bar[0] }}%"></i><i class="w" style="width:{{ c.bar[1] }}%"></i><i class="b" style="width:{{ c.bar[2] }}%"></i>
-                </span>
-                <span class="cl-nums mono muted">{{ c.seen }} seen · {{ c.booked }} to come{% if c.no %} · {{ c.no }} no-show{% endif %}</span>
-              </span>
-            </a>
-            <div class="cl-next">
-              <span class="mono muted">{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}</span>
-              {% if c.next %}<a class="btn small" href="{{ url_for('schedule', date=c.next[:10], doc=c.p.id, slot=c.next_slot) }}">Book</a>{% endif %}
-            </div>
-          </li>
-          {% endfor %}
-        </ul>
-        <div class="cl-key muted"><span><i class="s"></i>Seen</span><span><i class="w"></i>Waiting</span><span><i class="b"></i>To come</span><span><i></i>Open</span></div>
-      </section>
-    </div>
+        <dl class="wk-stats">
+          <div><dt>This week</dt><dd class="mono">{{ week_stats.total }}</dd>
+            {% if week_stats.change is not none %}<span class="{{ 'pos' if week_stats.change >= 0 else 'neg' }} mono">{{ '%+d'|format(week_stats.change) }}%</span><span class="muted"> vs last week</span>{% endif %}</div>
+          <div><dt>Average a day</dt><dd class="mono">{{ week_stats.avg }}</dd></div>
+          <div><dt>Busiest day</dt><dd class="mono">{{ week_stats.busiest.n }}</dd><span class="muted">{{ 'Today' if week_stats.busiest.day == week[-1].day else week_stats.busiest.day.strftime('%A') }}</span></div>
+        </dl>
+      </div>
+    </section>
   </div>
 
   {# 7. Right rail #}
