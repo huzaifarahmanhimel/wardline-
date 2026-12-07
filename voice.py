@@ -5,7 +5,7 @@ answer is read from the database and placed into a fixed sentence, so the assist
 make up a bed count or a bill. Clinical questions are always refused.
 """
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 BN_DIGITS = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 WARD_BN = {"A": "এ", "B": "বি", "C": "সি", "D": "ডি"}
@@ -55,12 +55,113 @@ def find_ward(t):
     return None
 
 
-def rule_parse(text, is_clinical):
-    t = " " + text.lower().strip() + " "
+FILTERS = {
+    "beds": [("available", r"(free|khali|খালি|empty|available)"), ("due", r"(due|discharge|chuti|ছুটি|বের হবে|ber hobe)"),
+             ("cleaning", r"(clean|porishkar|পরিষ্কার)"), ("long", r"(long stay|onek din|অনেক দিন|long)")],
+    "supplies": [("need", r"(low|reorder|kom|কম|order lagbe|অর্ডার লাগবে|out of stock|nai|নাই)"),
+                 ("soon", r"(soon|shesh hobe|শেষ হবে|run out|furiye|ফুরিয়ে)"), ("ctrl", r"(controlled|কন্ট্রোলড)")],
+    "messages": [("nurse", r"(nurse|নার্স)"), ("needs", r"(reply|uttor|উত্তর|need|baki|বাকি)"), ("queued", r"(queued|queue)")],
+    "schedule": [("missed", r"(missed|ashe nai|আসে নাই|আসেনি|didn'?t come|never came)"), ("late", r"(late|deri|দেরি)"),
+                 ("waiting", r"(waiting|opekkha|অপেক্ষা)"), ("seen", r"(seen|dekha hoyeche|দেখা হয়েছে|done)"),
+                 ("open", r"(open slot|khali slot|খালি স্লট|free slot|open)"), ("come", r"(to come|ashbe|আসবে|booked)")],
+    "staffing": [("gaps", r"(gap|short|kom|কম|uncovered|cover)")],
+}
+PAGE_WORDS = [("beds", r"(bed|বেড)"), ("supplies", r"(suppl|stock|স্টক|সাপ্লাই|item)"), ("messages", r"(message|মেসেজ)"),
+              ("schedule", r"(appointment|অ্যাপয়েন্ট|অ্যাপয়েন্ট|patient|রোগী|visit|slot|স্লট)"), ("staffing", r"(nurse|staff|shift|নার্স|শিফট)")]
+YES_WORDS = re.compile(r"^\s*(?:(?:yes|yeah|yep|ok|okay|haan|ha|hya|ji|koro|kore dao|confirm|sure|do it)\b|হ্যাঁ|হ্যা|হা|জি|করো|করে দাও|ঠিক আছে)", re.I)
+NO_WORDS = re.compile(r"^\s*(?:(?:no|nope|na|cancel|thak|stop|baad)\b|না|থাক|বাদ|ক্যান্সেল)", re.I)
+ACTION_WORDS = [
+    ("check_in", r"(check ?in|chek in|চেক ইন|এসেছে|eseche|arrived)"),
+    ("mark_seen", r"(mark seen|seen koro|dekha shesh|দেখা শেষ|seen kore|is seen)"),
+    ("discharge", r"(discharge|ডিসচার্জ|chuti dao|ছুটি দাও)"),
+    ("place_beds", r"(place (them|everyone|all|patients)|bed e dao|বেডে দাও|bed dao|assign beds?|waiting.*bed.*(dao|koro|place))"),
+    ("issue_stock", r"(issue|দাও .*ward|ward e (dao|pathao)|পাঠাও)"),
+    ("book", r"(book|serial dao|সিরিয়াল দাও|appointment (dao|koro|nao))"),
+]
+FILLER = r"\b(ke|k|er|ta|take|please|plz|koro|kore|dao|din|the|a|patient|now|ekhon|amake|ar|and|for|with|to|by|ji)\b"
+
+
+def name_from(text, words):
+    t = re.sub(words, " ", text, flags=re.I)
+    t = re.sub(FILLER, " ", t, flags=re.I)
+    t = re.sub(r"[^A-Za-z\s]", " ", t)
+    return " ".join(w for w in t.split() if len(w) > 1).title()
+
+
+def follow_up(text, prev, lang):
+    """Short follow-ups like "ar B te?" or "kal?" reuse the last command with one detail changed."""
+    if not prev or len(text.split()) > 6 or prev.get("command") in (None, "unknown", "clinical", "open_page"):
+        return None
+    t = " " + text.lower() + " "
+    args = dict(prev.get("args") or {})
+    changed = False
+    w = find_ward(t)
+    if not w:
+        m = re.search(r"\b([abcd])\s*(?:te|e|ward|er)?\b", t) or re.search(r"(এ|বি|সি|ডি)\s*(?:তে|ওয়ার্ড|ওয়ার্ড|এ)", t)
+        if m:
+            w = {"এ": "A", "বি": "B", "সি": "C", "ডি": "D"}.get(m.group(1), m.group(1).upper())
+    if w and "ward" in args or (w and prev["command"] in ("beds_free", "nurses_on", "issue_stock")):
+        args["ward"], changed = w, True
+    if re.search(r"(tomorrow|\bkal\b|কাল)", t) and prev["command"] == "nurses_on":
+        args["when"], changed = "tomorrow", True
+    if re.search(r"(today|\baj\b|আজ)", t) and prev["command"] == "nurses_on":
+        args["when"], changed = "today", True
+    if re.search(r"(night|rat|রাত)", t) and prev["command"] == "nurses_on":
+        args["shift"], changed = "night", True
+    if re.search(r"(\bday\b|din e|দিনে)", t) and prev["command"] == "nurses_on":
+        args["shift"], changed = "day", True
+    if prev["command"] == "stock_days" and not changed:
+        words = [ITEM_WORDS.get(x, x) for x in re.findall(r"[\w\u0980-\u09FF]+", t) if x not in ("ar", "and", "what", "about", "koydin")]
+        if words:
+            args["item"], changed = " ".join(words), True
+    if prev["command"] in ("patient_bill", "check_in", "mark_seen", "discharge") and not changed:
+        n = name_from(text, r"(ar|and|what about|er|এর)")
+        if n:
+            args["name"], changed = n, True
+    return {"command": prev["command"], "args": args, "lang": lang} if changed else None
+
+
+def rule_parse(text, is_clinical, prev=None, page=None):
     lang = "bn" if is_bangla(text) else "en"
+    if prev and prev.get("lang") and (len(text.split()) <= 3 or re.match(r"\s*(ar|আর|and)\b", text.lower())):
+        lang = prev["lang"]   # "ar B te?" keeps the language of the question it follows
+    r = _rule_parse(text, is_clinical, page, lang)
+    if r["command"] == "unknown":
+        r = follow_up(text, prev, lang) or r
+    return r
+
+
+def _rule_parse(text, is_clinical, page, lang):
+    t = " " + text.lower().strip() + " "
     out = lambda c, **a: {"command": c, "args": a, "lang": lang}
+    # actions
+    for cmd, pat in ACTION_WORDS:
+        if re.search(pat, t):
+            if cmd == "place_beds":
+                return out("place_beds")
+            if cmd == "issue_stock":
+                qty = re.search(r"\b(\d+)\b", t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")))
+                words = [ITEM_WORDS.get(w, w) for w in re.findall(r"[\w\u0980-\u09FF]+", t)]
+                item = " ".join(w for w in words if len(w) > 2 and not re.fullmatch(r"(issue|ward|dao|box|boxes|pathao|koro|\d+)", w))
+                return out("issue_stock", item=item, qty=int(qty.group(1)) if qty else 1, ward=find_ward(t))
+            if cmd == "book":
+                from bot import parse_day
+                d = parse_day(t)
+                doc = next((c for c in ("medicine", "ortho", "paediatric", "pediatric", "cardio", "obstet", "surgery", "shahana", "monirul",
+                                        "rubaiya", "ashraf", "tahmina", "faisal") if c in t), None)
+                return out("book", name=name_from(text, pat + r"|(tomorrow|today|kal|aj|porshu|doctor|dr|with|sathe|er|appointment|" + (doc or "zzz") + r"\w*)"),
+                           doctor=doc, day=d.isoformat() if d else None, reason=None)
+            return out(cmd, name=name_from(text, pat))
     if is_clinical(text) or re.search(r"(ওষুধ|ঔষধ|medicine dibo|osudh|oshudh|dose|ডোজ|জ্বর|ব্যথা)", t):
         return out("clinical")
+    # filters on a page
+    if re.search(r"(dekhao|দেখাও|show|filter|list|gulo|গুলো|only|shudhu|শুধু)", t):
+        target = next((pg for pg, pat in PAGE_WORDS if re.search(pat, t)), None) or page
+        for pg in ([target] if target in FILTERS else []) + [k for k in FILTERS if k != target]:
+            for f, pat in FILTERS[pg]:
+                if re.search(pat, t):
+                    return out("show", page=pg, filter=f)
+
     if re.search(r"(run|chalao|চালাও|চালান|start)", t):
         if re.search(r"\b(all|sob|সব)\b|সব", t):
             return out("run_agent", agent="all")
@@ -257,7 +358,200 @@ def answer(con, cmd, H):
                          f"Ran {'all agents' if agent == 'all' else H['AGENTS'][agent].name}. The results are on screen.")
             return r
 
+    if c == "show":
+        pg, f = a.get("page"), a.get("filter")
+        if pg not in FILTERS:
+            pg = next((k for k, fs in FILTERS.items() if any(x == f for x, _ in fs)), None)
+        if pg and any(x == f for x, _ in FILTERS[pg]):
+            page = {"beds": "beds", "supplies": "supplies", "messages": "messages", "schedule": "schedule", "staffing": "staffing"}[pg]
+            r["do"] = {"filter": f, "path": H["url_for"](page), "url": H["url_for"](page) + ("#gaps" if f == "gaps" else f"?f={f}")}
+            label = {"available": ("খালি বেড", "free beds"), "due": ("আজ যারা ছুটি পাবেন", "patients due out"), "cleaning": ("পরিষ্কার হচ্ছে এমন বেড", "beds being cleaned"),
+                     "long": ("অনেক দিন ধরে ভর্তি", "long stays"), "need": ("যেগুলো অর্ডার করতে হবে", "supplies to reorder"),
+                     "soon": ("যেগুলো শিগগির শেষ হবে", "supplies running out"), "ctrl": ("কন্ট্রোলড ওষুধ", "controlled drugs"),
+                     "needs": ("যাদের রিপ্লাই বাকি", "messages needing a reply"), "nurse": ("নার্সের অপেক্ষায়", "patients waiting for a nurse"),
+                     "queued": ("পাঠানোর অপেক্ষায়", "queued messages"), "come": ("যারা এখনো আসেননি", "visits still to come"),
+                     "waiting": ("ওয়েটিং রুমে যারা আছেন", "patients waiting"), "seen": ("যাদের দেখা হয়েছে", "patients seen"),
+                     "open": ("খালি স্লট", "open slots"), "late": ("যারা দেরি করছেন", "late patients"), "missed": ("যারা আসেননি", "missed visits"),
+                     "gaps": ("খালি নার্স শিফট", "uncovered nurse shifts")}[f]
+            r["text"] = f"{label[0]} দেখাচ্ছি।" if B else f"Showing {label[1]}."
+            return r
+
+    if c in ACTIONS:
+        return ACTIONS[c](con, a, r, B, H)
+
     r["command"] = "unknown"
     r["text"] = ("বুঝতে পারিনি। জিজ্ঞেস করতে পারেন: সি ওয়ার্ডে কয়টা বেড খালি? ওয়েটিং রুমে কয়জন? গ্লাভস কয়দিন চলবে?" if B else
                  "I didn't catch that. Try: how many beds are free in ward C? Who is in the waiting room? How long will gloves last?")
     return r
+
+
+# ------------------------------------------------------------------ actions: propose first, run only after a yes
+
+def find_people(con, name, sql_extra="", params=()):
+    toks = [t for t in re.findall(r"[a-zA-Z]+", name or "") if len(t) > 1]
+    if not toks:
+        return []
+    where = " AND ".join("p.name LIKE ?" for _ in toks)
+    return con.execute(sql_extra.format(where=where), [f"%{t}%" for t in toks] + list(params)).fetchall()
+
+
+def ask_which(r, rows, B, label, cmd, lang):
+    r["ask"] = [[f"{x['name']} · {label(x)}", (f"{x['name']} " + {"check_in": "ke check in koro", "mark_seen": "seen koro", "discharge": "ke discharge koro"}.get(cmd, ""))
+                 if B else ({"check_in": "Check in ", "mark_seen": "Mark seen ", "discharge": "Discharge "}.get(cmd, "") + x["name"])] for x in rows[:6]]
+    r["text"] = f"{bn(len(rows))} জন পেয়েছি। কোনজন?" if B else f"I found {len(rows)}. Which one?"
+    return r
+
+
+def propose(r, action, params, bn_text, en_text, B):
+    r["confirm"] = {"action": action, "params": params, "text": bn_text if B else en_text}
+    r["text"] = (bn_text + " বলুন 'হ্যাঁ' বা 'না'।") if B else (en_text + " Say yes or no.")
+    return r
+
+
+def _check_in(con, a, r, B, H, seen=False):
+    want = "checked in" if seen else "booked"
+    rows = find_people(con, a.get("name"), "SELECT ap.id, ap.start, p.name, pr.name prov FROM appointments ap JOIN patients p ON p.id=ap.patient_id "
+                       "JOIN providers pr ON pr.id=ap.provider_id WHERE {where} AND date(ap.start)=? AND ap.status=? ORDER BY ap.start",
+                       (date.today().isoformat(), want))
+    if not a.get("name"):
+        r["text"] = "কার নাম? যেমন: Fahim ke check in koro।" if B else "Whose name? Try: check in Fahim Chowdhury."
+        return r
+    if not rows:
+        r["text"] = (f"আজ {a['name']} নামে {'চেক-ইন করা' if seen else 'বুক করা'} কাউকে পাইনি।" if B else
+                     f"No {'checked-in' if seen else 'booked'} visit today for {a['name']}.")
+        r["link"] = H["url_for"]("schedule")
+        return r
+    if len(rows) > 1:
+        return ask_which(r, rows, B, lambda x: x["start"][11:16], "mark_seen" if seen else "check_in", r["lang"])
+    x = rows[0]
+    when = x["start"][11:16]
+    if seen:
+        return propose(r, "mark_seen", {"aid": x["id"]}, f"{x['name']} ({when}, {x['prov']}) কে Seen করে বিল তৈরি করবো?",
+                       f"Mark {x['name']} ({when}, {x['prov']}) as seen and bill the visit?", B)
+    return propose(r, "check_in", {"aid": x["id"]}, f"{x['name']} ({when}, {x['prov']}) কে চেক ইন করবো?",
+                   f"Check in {x['name']} for {when} with {x['prov']}?", B)
+
+
+def _discharge(con, a, r, B, H):
+    rows = find_people(con, a.get("name"), "SELECT ad.id, p.name, b.label bed FROM admissions ad JOIN patients p ON p.id=ad.patient_id "
+                       "JOIN beds b ON b.id=ad.bed_id WHERE ad.status='admitted' AND {where}")
+    if not rows:
+        r["text"] = f"{a.get('name') or 'এই নামে'} কেউ এখন ভর্তি নেই।" if B else f"No admitted patient called {a.get('name') or 'that'}."
+        return r
+    if len(rows) > 1:
+        return ask_which(r, rows, B, lambda x: "bed " + x["bed"], "discharge", r["lang"])
+    x = rows[0]
+    return propose(r, "discharge", {"adm": x["id"]}, f"{x['name']} কে বেড {x['bed']} থেকে ডিসচার্জ করবো? ডাক্তার সই করেছেন তো?",
+                   f"Discharge {x['name']} from bed {x['bed']}? Only if the doctor has signed off.", B)
+
+
+def _place_beds(con, a, r, B, H):
+    n = con.execute("SELECT COUNT(*) c FROM bed_requests WHERE status='waiting'").fetchone()["c"]
+    free = con.execute("SELECT COUNT(*) c FROM beds WHERE status='available'").fetchone()["c"]
+    if not n:
+        r["text"] = "এখন কেউ বেডের অপেক্ষায় নেই।" if B else "No one is waiting for a bed."
+        return r
+    return propose(r, "place_beds", {}, f"{bn(n)} জন বেডের অপেক্ষায়, {bn(free)}টা বেড খালি। বেড এজেন্ট দিয়ে সবাইকে বসাবো?",
+                   f"{n} waiting for a bed, {free} free. Let the bed agent place them?", B)
+
+
+def _issue(con, a, r, B, H):
+    items = H["stock_state"](con)["items"]
+    words = [ITEM_WORDS.get(w, w).rstrip("s") for w in re.findall(r"[\w\u0980-\u09FF]+", (a.get("item") or "").lower()) if len(w) > 2]
+    best = max(((sum(w in i["item"].lower() for w in words), i) for i in items), key=lambda x: x[0], default=(0, None))
+    if not best[0]:
+        r["text"] = "কোন জিনিস? যেমন: 10 box gloves B ward e issue koro।" if B else "Which item? Try: issue 10 boxes of gloves to ward B."
+        return r
+    it, qty = best[1], max(1, int(a.get("qty") or 1))
+    ward = (a.get("ward") or "").upper() or None
+    w = con.execute("SELECT * FROM wards WHERE code=?", (ward,)).fetchone() if ward else None
+    if not w:
+        r["text"] = f"{it['item']} কোন ওয়ার্ডে দেবো? A, B, C না D?" if B else f"Which ward gets the {it['item']}? A, B, C or D?"
+        return r
+    if qty > it["on_hand"]:
+        r["text"] = f"{it['item']} আছে মাত্র {bn(it['on_hand'])} {it['unit']}।" if B else f"Only {it['on_hand']} {it['unit']} of {it['item']} left."
+        return r
+    return propose(r, "issue_stock", {"item": it["id"], "qty": qty, "ward": w["id"]},
+                   f"{it['item']} {bn(qty)} {it['unit']} {w['name']} ({ward}) ওয়ার্ডে দেবো?", f"Issue {qty} {it['unit']} of {it['item']} to {w['name']} ({ward})?", B)
+
+
+def _book(con, a, r, B, H):
+    from agents import SchedulingAgent
+    rows = find_people(con, a.get("name"), "SELECT p.* FROM patients p WHERE {where}")
+    if not a.get("name") or not rows:
+        r["text"] = (f"{a.get('name') or 'এই নামে'} কোনো রোগী পাইনি।" if B else f"I couldn't find a patient called {a.get('name') or 'that'}.")
+        r["link"] = H["url_for"]("schedule")
+        return r
+    if len(rows) > 1:
+        r["ask"] = [[f"{x['name']} · {x['mrn']}", f"Book {x['name']}" + (f" with {a['doctor']}" if a.get("doctor") else "") + (f" on {a['day']}" if a.get("day") else "")] for x in rows[:6]]
+        r["text"] = f"{bn(len(rows))} জন পেয়েছি। কোনজন?" if B else f"I found {len(rows)}. Which one?"
+        return r
+    p = rows[0]
+    doc = (a.get("doctor") or "").lower()
+    prov = None
+    if doc:
+        for x in con.execute("SELECT * FROM providers"):
+            if any(t in (x["name"] + " " + x["clinic"]).lower() for t in re.findall(r"[a-z]{4,}", doc)):
+                prov = x
+                break
+    if not prov:
+        if not a.get("reason"):
+            r["text"] = f"{p['name']} কে কোন ডাক্তারের কাছে? যেমন: medicine, ortho, cardiology।" if B else f"Which doctor or clinic for {p['name']}?"
+            return r
+        prov = con.execute("SELECT * FROM providers WHERE id=?", (SchedulingAgent().suggest(con, a["reason"])["provider_id"],)).fetchone()
+    day = a.get("day") or date.today().isoformat()
+    s = con.execute("SELECT * FROM slots WHERE provider_id=? AND status='free' AND start > datetime('now','localtime','+20 minutes') "
+                    "AND date(start) >= ? ORDER BY start LIMIT 1", (prov["id"], day)).fetchone()
+    if not s:
+        r["text"] = f"{prov['name']} এর সামনে কোনো খালি সময় নেই।" if B else f"{prov['name']} has no open slots coming up."
+        return r
+    when = datetime.fromisoformat(s["start"])
+    note_bn = "" if s["start"][:10] == day else " (ওই দিন খালি ছিল না, এটা সবচেয়ে কাছের সময়)"
+    note_en = "" if s["start"][:10] == day else " (that day was full, this is the nearest)"
+    return propose(r, "book", {"pid": p["id"], "slot": s["id"], "reason": a.get("reason") or ""},
+                   f"{p['name']} কে {prov['name']} এর কাছে {when:%a %d %b, %H:%M} এ বুক করবো?{note_bn}",
+                   f"Book {p['name']} with {prov['name']} on {when:%a %d %b, %H:%M}?{note_en}", B)
+
+
+ACTIONS = {"check_in": _check_in, "mark_seen": lambda con, a, r, B, H: _check_in(con, a, r, B, H, seen=True),
+           "discharge": _discharge, "place_beds": _place_beds, "issue_stock": _issue, "book": _book}
+
+
+def execute(con, action, p, who, H):
+    """Run an action the staff member said yes to. Returns (ok, English text, Bangla text, link)."""
+    import db
+    if action in ("check_in", "mark_seen"):
+        a = con.execute("SELECT ap.*, pt.name FROM appointments ap JOIN patients pt ON pt.id=ap.patient_id WHERE ap.id=?", (p["aid"],)).fetchone()
+        want = "checked in" if action == "mark_seen" else "booked"
+        if not a or a["status"] != want:
+            return False, "That visit has already changed.", "এই ভিজিট আগেই বদলে গেছে।", None
+        status = "completed" if action == "mark_seen" else "checked in"
+        db.write(con, who, "UPDATE appointments SET status=? WHERE id=?", (status, a["id"]))
+        db.log(con, who, status, "appointments", a["id"], "by voice")
+        if action == "mark_seen":
+            H["AGENTS"]["billing"].run(con)
+            return True, f"{a['name']} marked seen. The bill is made.", f"{a['name']} কে Seen করা হয়েছে, বিল তৈরি হয়ে গেছে।", H["url_for"]("schedule")
+        return True, f"{a['name']} is checked in.", f"{a['name']} চেক ইন হয়ে গেছে।", H["url_for"]("schedule") + "#waitroom"
+    if action == "discharge":
+        from agents import discharge
+        msg = discharge(con, p["adm"], who)
+        return True, f"Discharged. {msg}", f"ডিসচার্জ হয়ে গেছে। বিল আর বেড পরিষ্কারের কাজ শুরু হয়েছে।", H["url_for"]("beds")
+    if action == "place_beds":
+        msg = H["run_agent"](con, "beds")
+        return True, msg, "বেড এজেন্ট কাজ শেষ করেছে। বিস্তারিত স্ক্রিনে।", H["url_for"]("beds")
+    if action == "issue_stock":
+        it = con.execute("SELECT * FROM inventory WHERE id=?", (p["item"],)).fetchone()
+        w = con.execute("SELECT * FROM wards WHERE id=?", (p["ward"],)).fetchone()
+        if not it or it["on_hand"] < p["qty"]:
+            return False, "Not enough stock any more.", "এখন আর যথেষ্ট স্টক নেই।", None
+        db.write(con, who, "UPDATE inventory SET on_hand=on_hand-? WHERE id=?", (p["qty"], it["id"]))
+        db.log(con, who, "issued", "inventory", it["id"], f"{p['qty']} {it['unit']} of {it['item']} to {w['name']} (by voice)")
+        left = it["on_hand"] - p["qty"]
+        return (True, f"Issued {p['qty']} {it['unit']} of {it['item']} to {w['name']}. {left} left.",
+                f"{w['name']} ওয়ার্ডে {bn(p['qty'])} {it['unit']} {it['item']} দেওয়া হয়েছে। বাকি {bn(left)}।", H["url_for"]("supplies"))
+    if action == "book":
+        aid, msg = H["book_slot"](con, who, p["pid"], p["slot"], p.get("reason") or "")
+        if not aid:
+            return False, msg, "সময়টা এইমাত্র অন্য কেউ নিয়ে নিয়েছে। আবার বলুন।", None
+        return True, msg, "বুকিং হয়ে গেছে। রোগীকে কনফার্মেশন এসএমএস পাঠানো হচ্ছে।", H["url_for"]("schedule")
+    return False, "Unknown action.", "অজানা কাজ।", None

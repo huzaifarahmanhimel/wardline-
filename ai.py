@@ -132,7 +132,7 @@ def billing_note(facts):
 # ------------------------------------------------------------------ 4. voice assistant
 
 STT_URL = os.environ.get("AI_BASE_URL", "https://api.groq.com/openai/v1") + "/audio/transcriptions"
-STT_MODEL = os.environ.get("GROQ_STT_MODEL") or "whisper-large-v3"
+STT_MODEL = os.environ.get("GROQ_STT_MODEL") or "whisper-large-v3-turbo"
 STT_HINT = ("Wardline hospital, Dhaka. C ward e koyta bed khali? Waiting room e koyjon ache? "
             "Aj rate Paediatrics e koyjon nurse? Gloves koydin cholbe? Bill koto? বেড খালি, নার্স, বিল, স্যালাইন.")
 
@@ -164,28 +164,43 @@ def transcribe(audio, filename="voice.webm", mime="audio/webm"):
     return None
 
 
-VOICE_PROMPT = """You turn a hospital staff member's spoken question into ONE command for an admin dashboard.
+VOICE_PROMPT = """You turn a hospital staff member's spoken request into ONE command for an admin dashboard.
 They speak English, Bangla or Banglish. You never answer the question yourself; you only pick the command.
 
-Commands and their args:
+Questions:
 - beds_free {"ward": "A|B|C|D|null"}   free beds. Wards: A General medicine, B Surgery, C Paediatrics (shishu), D High dependency (HDU, ICU)
 - waiting_room {}                      who is waiting in outpatients
 - nurses_on {"ward": "A|B|C|D|null", "shift": "day|night|null", "when": "today|tomorrow"}
 - stock_days {"item": "<item in English, e.g. gloves, saline, N95, syringe, paracetamol>"}   how long a supply will last
 - patient_bill {"name": "<patient name in English letters>"}
 - messages_pending {}                   patient messages that still need a reply
+Screen:
 - open_page {"page": "overview|exceptions|patients|schedule|beds|staffing|supplies|billing|packages|messages|agents|audit"}
+- show {"page": "beds|supplies|messages|schedule|staffing|null", "filter": "available|due|cleaning|long|need|soon|ctrl|needs|nurse|queued|come|waiting|seen|open|late|missed|gaps"}
+  filter the list on a page, e.g. "show free beds", "due out gulo dekhao", "low stock dekhao", "late patient der dekhao"
+Actions (staff will confirm before anything happens):
+- check_in {"name": "..."}        mark a booked outpatient as arrived
+- mark_seen {"name": "..."}       doctor has seen a checked-in patient (bills the visit)
+- discharge {"name": "..."}       discharge an admitted patient
+- book {"name": "...", "doctor": "<doctor or clinic in English or null>", "day": "YYYY-MM-DD|null", "reason": "<short or null>"}
+- issue_stock {"item": "<English>", "qty": <number>, "ward": "A|B|C|D|null"}
+- place_beds {}                   let the bed agent place everyone waiting for a bed
 - run_agent {"agent": "scheduling|beds|staffing|inventory|billing|comms|all"}
+Other:
 - clinical {}   ANY question about symptoms, diagnosis, medicines, doses or treatment
 - unknown {}
 
+If PREVIOUS is given and the new words only change a detail (another ward, day, item or person, e.g. "ar B te?", "and tomorrow?"),
+reuse the previous command with the changed args.
 Reply as JSON: {"command": "...", "args": {...}, "lang": "bn|en"}
 lang is "bn" if they spoke Bangla or Banglish, "en" if English.
-Transliterate any patient name into English letters (সাদিয়া রয় -> Sadia Roy)."""
+Transliterate names into English letters (সাদিয়া রয় -> Sadia Roy). Today is {today}."""
 
 
-def parse_voice(text):
-    out = _chat(VOICE_PROMPT, f"Staff said: {text}", max_tokens=120)
+def parse_voice(text, prev=None, page=None):
+    from datetime import date as _d
+    ctx = (f"PREVIOUS: {json.dumps(prev)}\n" if prev else "") + (f"Current page: {page}\n" if page else "")
+    out = _chat(VOICE_PROMPT.replace("{today}", _d.today().strftime("%A %Y-%m-%d")), f"{ctx}Staff said: {text}", max_tokens=160)
     if not out or "command" not in out:
         return None
     return {"command": str(out["command"]), "args": out.get("args") or {}, "lang": "bn" if out.get("lang") == "bn" else "en"}

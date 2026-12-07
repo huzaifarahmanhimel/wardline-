@@ -1596,12 +1596,25 @@ def voice_ask():
             return jsonify(error="I didn't hear any words. Try again a little closer to the mic.")
     if not text:
         return jsonify(error="Say or type a question")
-    cmd = None if is_clinical(text) else ai.parse_voice(text)
-    source = "ai" if cmd else "rules"
-    if not cmd or cmd["command"] == "unknown":
-        rule = voice.rule_parse(text, is_clinical)
-        if not cmd or rule["command"] != "unknown":
-            cmd, source = rule, "rules"
+    try:
+        prev = json.loads(request.form.get("prev") or "null")
+    except ValueError:
+        prev = None
+    page = (request.form.get("page") or "")[:40]
+    page_key = next((k for k in ("beds", "supplies", "messages", "schedule", "staffing") if page.startswith("/" + k)), None)
+    # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
+    rule = voice.rule_parse(text, is_clinical, prev, page_key)
+    FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds"}
+    if rule["command"] in FAST:
+        cmd, source = rule, "rules"
+    else:
+        cmd = ai.parse_voice(text, prev, page)
+        source = "ai" if cmd else "rules"
+        if not cmd or cmd["command"] == "unknown":
+            if not cmd or rule["command"] != "unknown":
+                cmd, source = rule, "rules"
+    if is_clinical(text) and cmd["command"] not in voice.ACTIONS and cmd["command"] != "show":
+        cmd = {"command": "clinical", "args": {}, "lang": cmd["lang"]}
     con = db.connect()
     H = {"bed_board": bed_board, "roster_state": roster_state, "stock_state": stock_state, "bill_detail": bill_detail,
          "url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS, "schedule_today": waiting_now}
@@ -1611,6 +1624,11 @@ def voice_ask():
         app.logger.exception("voice")
         out = {"lang": cmd["lang"], "command": "error",
                "text": "দুঃখিত, উত্তর বের করতে সমস্যা হয়েছে।" if cmd["lang"] == "bn" else "Sorry, something went wrong working that out."}
+    if out.get("confirm"):
+        token = os.urandom(6).hex()
+        session["voice_pending"] = {"id": token, **out["confirm"], "lang": out["lang"]}
+        out["confirm"] = {"id": token, "text": out["confirm"]["text"]}
+    out["ctx"] = {"command": cmd["command"], "args": cmd.get("args") or {}, "lang": out.get("lang")}
     db.log(con, actor(), "voice", "voice", None, f'"{text[:90]}" → {out["command"]}')
     con.commit()
     con.close()
@@ -1771,6 +1789,33 @@ def message_bot_toggle(pid):
     con.close()
     flash(f"You're handling {p['name']}'s chat. The bot stays quiet" if paused else f"The bot is answering {p['name']} again")
     return redirect(url_for("messages", p=pid))
+
+
+@app.post("/voice/confirm")
+def voice_confirm():
+    """Yes or no to an action the voice assistant proposed. Only the latest proposal from this browser can run."""
+    import voice
+    pend = session.get("voice_pending")
+    yes = request.form.get("yes") == "1"
+    if not pend or pend.get("id") != request.form.get("id"):
+        return jsonify(text="That request has expired. Please ask again.", lang="en")
+    session.pop("voice_pending", None)
+    B = pend.get("lang") == "bn"
+    if not yes:
+        return jsonify(text="ঠিক আছে, কিছু করা হয়নি।" if B else "Okay, nothing was changed.", lang=pend.get("lang"), done=False)
+    con = db.connect()
+    H = {"url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS,
+         "book_slot": lambda c, who, pid, sid, note: book_exact_slot(c, who, pid, sid, note)}
+    try:
+        ok, en, bn_, link = voice.execute(con, pend["action"], pend["params"], actor(), H)
+        db.log(con, actor(), "voice action", "voice", None, f"{pend['action']}: {en[:90]}")
+        con.commit()
+    except Exception:
+        app.logger.exception("voice action")
+        con.rollback()
+        ok, en, bn_, link = False, "Sorry, that didn't work. Nothing was changed.", "দুঃখিত, কাজটা হয়নি। কিছু বদলানো হয়নি।", None
+    con.close()
+    return jsonify(text=bn_ if B else en, lang=pend.get("lang"), done=ok, link=link, reload=ok)
 
 
 @app.route("/exceptions")

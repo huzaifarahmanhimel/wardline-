@@ -1272,3 +1272,28 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .docs::-webkit-scrollbar { display: none; }
   .doc-card { scroll-snap-align: start; }
 }
+
+/* ---------- voice assistant v2: language switch, live words, meter, confirm */
+.vp-ctl { display: flex; align-items: center; gap: 6px; }
+.vlang { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--deep); border: 1px solid var(--line); }
+.vlang button { height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 12px var(--sans); cursor: pointer; }
+.vlang button.on { background: var(--raised); color: var(--text); }
+.vconv { height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 11px var(--sans); cursor: pointer; }
+.vconv[aria-pressed="true"] { color: var(--accent); border-color: rgba(190,242,100,.35); }
+.vp-status { gap: 10px; }
+.vp-meter { display: inline-flex; align-items: center; gap: 3px; height: 22px; flex: none; }
+.vp-meter i { width: 3px; height: 14%; border-radius: 2px; background: currentColor; transition: height .06s linear; }
+.vp-status:not(.rec) .vp-meter i { animation: vthink 1s ease-in-out infinite; }
+.vp-status:not(.rec) .vp-meter i:nth-child(2n) { animation-delay: .15s; }
+.vp-status:not(.rec) .vp-meter i:nth-child(3n) { animation-delay: .3s; }
+@keyframes vthink { 0%, 100% { height: 20%; } 50% { height: 60%; } }
+.vp-live { flex: 1; min-width: 0; font-size: 14px; color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.vp-status.rec .vp-live { color: var(--text); }
+.vp-status:not(.rec) #vstop { display: none; }
+.va.ask-yes { border-color: rgba(190,242,100,.4); }
+.va.ok { border-color: rgba(190,242,100,.3); }
+.va-confirm { display: flex; gap: 8px; }
+.va-confirm .btn { flex: 1; justify-content: center; height: 36px; }
+@media (prefers-reduced-motion: reduce) { .vp-meter i { animation: none !important; } }
+@media (max-width: 760px) { .vp-head .muted#vsub { display: none; } }
+.vconv { white-space: nowrap; }

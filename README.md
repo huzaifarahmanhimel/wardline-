@@ -69,7 +69,8 @@ Telegram setup (free): message @BotFather in Telegram, send `/newbot`, copy the 
 
 ## Voice assistant (Bangla, Banglish, English)
 
-Every page has a mic button in the bottom-right corner. Hold it and ask, for example
+Every page has a mic button in the bottom-right corner. Tap it and speak; it stops when you stop talking
+(Chrome and Edge show your words live). Ask, for example
 "C ward e koyta bed khali?", "Waiting room e koyjon ache?", "Gloves koydin cholbe?",
 "Sadia Roy er bill koto?", "Open the beds page" or "Run the supplies agent".
 
@@ -79,7 +80,10 @@ Every page has a mic button in the bottom-right corner. Hold it and ask, for exa
 - Without a key, typed questions still work through keyword rules; recording needs the key.
 - Answers are read aloud with the browser's own voice. If the device has no Bangla voice, the
   answer shows as text. Clinical questions are always refused.
-- Every voice question is written to the audit log.
+- Follow-ups remember the last question: "C ward e koyta bed khali?" then "ar B te?".
+- Page filters: "free bed gulo dekhao", "low stock dekhao", "late patient der dekhao".
+- Actions always wait for a spoken or tapped yes: check in, mark seen, discharge, book, issue stock, place waiting patients.
+- Every voice question and action is written to the audit log.
 
 ## Files
 
