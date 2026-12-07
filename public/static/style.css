@@ -1157,3 +1157,20 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .wards-s + * { margin-top: 0; }
   .card-head .legend { display: none; }
 }
+
+/* ---------- chatbot panel on the messages page */
+.bot-panel { margin-bottom: 16px; }
+.bp-main { display: flex; gap: 24px; align-items: center; padding: 20px; }
+.bp-txt { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.bp-txt h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.bp-txt p { margin: 0; font-size: 13px; max-width: 760px; }
+.bp-txt .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+.bp-tg { font-size: 12px; }
+.bp-qr { display: grid; justify-items: center; gap: 6px; font-size: 11px; flex: none; }
+.bp-qr svg { width: 104px; height: 104px; border-radius: 8px; }
+.pill.ch { color: var(--accent); box-shadow: inset 0 0 0 1px rgba(190,242,100,.3); background: transparent; }
+.cv-info { color: var(--text-2); background: var(--raised); border-color: var(--line-strong); }
+@media (max-width: 760px) {
+  .bp-main { flex-direction: column; align-items: stretch; padding: 16px; }
+  .bp-qr { display: none; }
+}

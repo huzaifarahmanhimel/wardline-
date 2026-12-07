@@ -50,6 +50,23 @@ AI is used in three places:
 
 Without a key, or when the free daily limit is hit, every agent falls back to its normal rules. Only message text, visit reasons and bill figures are sent to Groq, never names, record numbers or phone numbers. Use demo data while testing.
 
+## Patient chatbot (web chat and Telegram)
+
+Patients chat in Bangla, Banglish or English at `/chat` (no sign-in) or with the hospital's Telegram bot.
+The bot asks for a mobile number or MRN, registers new patients (name and phone), then:
+
+- books a visit: asks the reason, picks the clinic, offers three real open slots, books the one they choose
+- moves or cancels their next visit, or tells them when it is
+- answers admin questions (hours, fee, documents, visiting, reports, bills, address) only from fixed facts
+- sends symptom or medicine questions to a nurse, and gives the emergency number for emergency words
+- tells the front desk when a newly registered patient books
+
+Staff see every chat on the Messages page, can press "I'll take this" to stop the bot and reply themselves,
+and their replies reach Telegram patients directly.
+
+Telegram setup (free): message @BotFather in Telegram, send `/newbot`, copy the token, add it in Vercel as
+`TELEGRAM_BOT_TOKEN`, redeploy, then press "Connect Telegram" on the Messages page.
+
 ## Voice assistant (Bangla, Banglish, English)
 
 Every page has a mic button in the bottom-right corner. Hold it and ask, for example

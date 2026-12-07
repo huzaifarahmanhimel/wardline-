@@ -102,7 +102,7 @@ PERMISSIONS = {
     "staffing": {"shifts", "exceptions", "audit_log"},
     "inventory": {"purchase_orders", "exceptions", "audit_log"},
     "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "inventory", "exceptions", "audit_log"},
-    "comms": {"messages", "exceptions", "audit_log"},
+    "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients"},  # patients: chatbot registration only
     "staff": None,  # humans: unrestricted on admin tables
 }
 
@@ -316,6 +316,14 @@ def ensure_appointments(con, demo=False):
         for r, mins in zip(rows, (34, 18, 9, 3)):
             con.execute("UPDATE appointments SET status='checked in' WHERE id=?", (r["id"],))
             con.execute("UPDATE appointments SET status_at=? WHERE id=?", (iso(now() - timedelta(minutes=mins)), r["id"]))
+
+
+def ensure_chat(con):
+    """Chatbot conversations (web chat page and Telegram) and which channel each message used."""
+    con.execute("CREATE TABLE IF NOT EXISTS chat_sessions (id INTEGER PRIMARY KEY, channel TEXT, ext_id TEXT, patient_id INTEGER, "
+                "data TEXT, bot_paused INTEGER DEFAULT 0, updated_at TEXT, UNIQUE(channel, ext_id))")
+    if "channel" not in {r[1] for r in con.execute("PRAGMA table_info(messages)")}:
+        con.execute("ALTER TABLE messages ADD COLUMN channel TEXT DEFAULT 'sms'")
 
 
 def ensure_stock_moves(con):
@@ -545,6 +553,7 @@ def seed(con, rng=None):
     ensure_catalog(con)
     ensure_stock_moves(con)
     ensure_appointments(con, demo=True)
+    ensure_chat(con)
     ensure_packages(con)
     seed_usage(con, rng)
 
@@ -576,6 +585,7 @@ def init(reset=False):
         ensure_beds(con)
         ensure_stock_moves(con)
         ensure_appointments(con)
+        ensure_chat(con)
         con.commit()
     con.close()
 

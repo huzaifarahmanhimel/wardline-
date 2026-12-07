@@ -18,6 +18,25 @@
   <div class="bs-item bs-static"><span class="bs-n mono accent-text">{{ totals.auto }}</span><span>Answered automatically today</span></div>
 </div>
 
+<section class="card bot-panel">
+  <div class="bp-main">
+    <div class="bp-txt">
+      <h2>Patient chatbot</h2>
+      <p class="muted">Patients chat in Bangla or English. The bot answers questions, books, moves and cancels visits from real open slots, registers new patients and sends anything medical to a nurse. {{ bot_today }} {{ 'visit' if bot_today == 1 else 'visits' }} booked by chat today.</p>
+      <div class="row-actions">
+        <a class="btn go" href="{{ url_for('chat_page') }}" target="_blank" rel="noopener">{{ ui.icon('message') }}Open patient chat</a>
+        {% if tg.token %}
+          {% if tg.name %}<a class="btn" href="https://t.me/{{ tg.name }}" target="_blank" rel="noopener">Telegram @{{ tg.name }}</a>{% endif %}
+          <form class="inline" method="post" action="{{ url_for('telegram_setup') }}"><button class="btn quiet">{{ 'Reconnect' if tg.name else 'Connect' }} Telegram</button></form>
+        {% else %}
+          <span class="muted bp-tg">Telegram: add <span class="mono">TELEGRAM_BOT_TOKEN</span> in Vercel to switch it on</span>
+        {% endif %}
+      </div>
+    </div>
+    {% if chat_qr %}<div class="bp-qr" title="Scan to open the patient chat on a phone">{{ chat_qr|safe }}<span class="muted">Scan to try on a phone</span></div>{% endif %}
+  </div>
+</section>
+
 <section class="card inbox">
   <div class="inbox-list">
     <div class="inbox-tools">
@@ -41,6 +60,7 @@
             {% if t.nurse %}<span class="pill no">Nurse station{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>
             {% elif t.needs %}<span class="pill wait">Needs reply{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>{% endif %}
             {% if t.queued %}<span class="pill">{{ t.queued }} queued</span>{% endif %}
+            {% for ch in (chats.get(t.pid) or {}).get('channels', []) %}<span class="pill ch">{{ 'Telegram' if ch == 'telegram' else 'Web chat' }}</span>{% endfor %}
           </span>
         </span>
       </button>
@@ -59,8 +79,15 @@
   <div class="cv-head">
     <button type="button" class="btn small quiet cv-back" aria-label="Back">{{ ui.icon('left') }}</button>
     <div class="cv-who"><span class="th-name">{{ t.name }}</span><span class="muted mono">{{ t.mrn }} · <a class="go-link" href="tel:{{ t.phone }}">{{ t.phone }}</a></span></div>
+    {% set c = chats.get(t.pid) %}
+    {% if c %}
+    <form class="inline" method="post" action="{{ url_for('message_bot_toggle', pid=t.pid) }}">
+      <button class="btn small {{ '' if c.paused else 'quiet' }}" title="{{ 'Let the bot answer this patient again' if c.paused else 'Stop the bot so you can reply yourself' }}">{{ 'Hand back to bot' if c.paused else "I'll take this" }}</button>
+    </form>
+    {% endif %}
     <a class="btn small quiet" href="{{ url_for('patient', pid=t.pid) }}">{{ ui.icon('user') }}Profile</a>
   </div>
+  {% if c and c.paused %}<div class="cv-alert cv-info">You're handling this chat. The bot stays quiet until you hand it back.</div>{% endif %}
   {% if t.nurse %}
   <div class="cv-alert">This patient asked about symptoms or medicines. A nurse should call them back. Mark it handled once that's done.</div>
   {% endif %}
@@ -71,7 +98,7 @@
     <div class="msg {{ m.direction }}">
       <div class="bubble-{{ m.direction }}">{{ m.body }}</div>
       <div class="msg-meta mono">
-        {% if m.direction == 'out' %}{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} {% endif %}{{ m.kind|capitalize }} · {% endif %}
+        {% if m.direction == 'out' %}{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} {% endif %}{{ m.kind|capitalize }} · {% endif %}{% if m.channel in ('web', 'telegram') %}{{ 'Telegram' if m.channel == 'telegram' else 'Web chat' }} · {% endif %}
         {{ at|dt('%H:%M') }}
         {% if m.direction == 'out' %} · <span class="ms-{{ m.status }}">{{ {'sent': 'Sent', 'queued': 'Queued', 'scheduled': 'Scheduled ' ~ (m.send_at|dt('%a %H:%M'))}.get(m.status, m.status) }}</span>
         {% else %} · <span class="ms-{{ m.status|replace(' ', '-') }}">{{ m.status|capitalize }}</span>{% endif %}

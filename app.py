@@ -1,3 +1,4 @@
+import re
 import math
 import json
 """Wardline: hospital operations console with rule-based admin agents.
@@ -29,7 +30,8 @@ def _ensure_db_and_login():
     if not db.DB_PATH.exists():
         db.init()
     # Demo sign-in: every page needs a name first. The daily cron and static files don't.
-    if request.endpoint in ("login", "static", "cron_run_agents") or session.get("user"):
+    if request.endpoint in ("login", "static", "cron_run_agents", "chat_page", "chat_send", "chat_poll", "chat_reset",
+                            "telegram_hook") or session.get("user"):
         return None
     return redirect(url_for("login", next=request.path))
 
@@ -369,7 +371,7 @@ def schedule():
                            prev=(d - timedelta(days=1)).isoformat(), nxt=(d + timedelta(days=1)).isoformat())
 
 
-def book_exact_slot(con, who, patient_id, slot_id, note=""):
+def book_exact_slot(con, who, patient_id, slot_id, note="", quiet=False):
     """Book a slot a person picked. Same confirmation SMS and symptom check as the agent."""
     from agents import is_clinical
     s = con.execute("SELECT s.*, pr.name prov, pr.room FROM slots s JOIN providers pr ON pr.id=s.provider_id WHERE s.id=? AND s.status='free'",
@@ -381,9 +383,10 @@ def book_exact_slot(con, who, patient_id, slot_id, note=""):
     cur = db.write(con, who, "INSERT INTO appointments (patient_id, provider_id, slot_id, start, status, note, created_by, created_at) "
                              "VALUES (?,?,?,?,?,?,?,?)", (patient_id, s["provider_id"], slot_id, s["start"], "booked", note, who, iso(now())))
     when = datetime.fromisoformat(s["start"])
-    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
-             (patient_id, "out", "confirmation", f"Your visit with {s['prov']} is booked for {when:%a %d %b, %H:%M} in {s['room']}. "
-              "Reply R to reschedule.", "queued", iso(now()), iso(now())))
+    if not quiet:
+        db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
+                 (patient_id, "out", "confirmation", f"Your visit with {s['prov']} is booked for {when:%a %d %b, %H:%M} in {s['room']}. "
+                  "Reply R to reschedule.", "queued", iso(now()), iso(now())))
     db.log(con, who, "booked", "appointments", cur.lastrowid, f"{p['name']} with {s['prov']} at {when:%d %b %H:%M}")
     if is_clinical(note):
         db.raise_exception(con, who, "clinical_note", f"Booking note for {p['name']} mentions symptoms",
@@ -418,31 +421,36 @@ def mark_missed():
     return redirect(url_for("schedule", date=day))
 
 
-@app.post("/appointments/<int:aid>/move")
-def appointment_move(aid):
-    """Move a visit to another free slot. The old slot opens up again."""
-    con = db.connect()
+def move_appointment(con, who, aid, slot_id, notify=True):
+    """Move a booked visit to a free slot and open the old one. Returns (ok, message)."""
     a = con.execute("SELECT a.*, p.name pname FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE a.id=? AND a.status='booked'",
                     (aid,)).fetchone()
     s = con.execute("SELECT s.*, pr.name prov, pr.room FROM slots s JOIN providers pr ON pr.id=s.provider_id WHERE s.id=? AND s.status='free'",
-                    (request.form.get("slot_id", type=int),)).fetchone()
+                    (slot_id,)).fetchone()
     if not a or not s:
-        con.close()
-        flash("Pick a free slot to move to")
-        return back("schedule")
-    who = actor()
+        return False, "Pick a free slot to move to"
     db.write(con, who, "UPDATE slots SET status='free' WHERE id=?", (a["slot_id"],))
     db.write(con, who, "UPDATE slots SET status='booked' WHERE id=?", (s["id"],))
     db.write(con, who, "UPDATE appointments SET slot_id=?, start=?, provider_id=?, reminded=0 WHERE id=?", (s["id"], s["start"], s["provider_id"], aid))
     when = datetime.fromisoformat(s["start"])
-    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
-             (a["patient_id"], "out", "confirmation", f"Your visit has moved to {when:%a %d %b, %H:%M} with {s['prov']} in {s['room']}.",
-              "queued", iso(now()), iso(now())))
+    if notify:
+        db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
+                 (a["patient_id"], "out", "confirmation", f"Your visit has moved to {when:%a %d %b, %H:%M} with {s['prov']} in {s['room']}.",
+                  "queued", iso(now()), iso(now())))
     db.log(con, who, "rescheduled", "appointments", aid, f"{a['pname']} to {when:%d %b %H:%M} with {s['prov']}")
+    return True, f"{a['pname']} moved to {when:%a %d %b, %H:%M} with {s['prov']}. The patient gets an SMS"
+
+
+@app.post("/appointments/<int:aid>/move")
+def appointment_move(aid):
+    con = db.connect()
+    slot_id = request.form.get("slot_id", type=int)
+    ok, msg = move_appointment(con, actor(), aid, slot_id)
+    day = con.execute("SELECT start FROM slots WHERE id=?", (slot_id,)).fetchone() if ok else None
     con.commit()
     con.close()
-    flash(f"{a['pname']} moved to {when:%a %d %b, %H:%M} with {s['prov']}. The patient gets an SMS")
-    return redirect(url_for("schedule", date=s["start"][:10]))
+    flash(msg)
+    return redirect(url_for("schedule", date=day["start"][:10])) if day else back("schedule")
 
 
 @app.post("/schedule/book")
@@ -1390,13 +1398,25 @@ def messages():
     totals = {"needs": sum(t["needs"] for t in threads.values()), "nurse": sum(t["nurse"] for t in threads.values()),
               "queued": sum(m["direction"] == "out" and m["status"] in ("queued", "scheduled") for m in rows),
               "sent_today": sum(m["direction"] == "out" and m["status"] == "sent" and (m["send_at"] or "")[:10] == today for m in rows),
-              "auto": sum(m["direction"] == "out" and m["kind"] in ("AI reply", "reply") and (m["created_at"] or "")[:10] == today for m in rows)}
+              "auto": sum(m["direction"] == "in" and m["status"] in ("answered", "answered by bot") and (m["created_at"] or "")[:10] == today for m in rows)}
     patients = con.execute("SELECT id, name, mrn, phone FROM patients ORDER BY name").fetchall()
     con.close()
     from agents import CommsAgent
     quick = [r for _, r in CommsAgent.ADMIN_REPLIES] + ["Thank you. A member of our team will call you back shortly."]
+    con = db.connect()
+    chats = {}
+    for r in con.execute("SELECT patient_id, channel, bot_paused FROM chat_sessions WHERE patient_id IS NOT NULL"):
+        c = chats.setdefault(r["patient_id"], {"channels": set(), "paused": True})
+        c["channels"].add(r["channel"])
+        c["paused"] = c["paused"] and bool(r["bot_paused"])
+    bot_today = con.execute("SELECT COUNT(*) c FROM appointments WHERE created_by='scheduling' AND date(created_at)=? "
+                            "AND patient_id IN (SELECT patient_id FROM chat_sessions)", (date.today().isoformat(),)).fetchone()["c"]
+    con.close()
+    chat_url = url_for("chat_page", _external=True)
+    tg = {"token": bool(tg_token()), "name": tg_bot_name() if tg_token() else None}
     return render_template("messages.html", threads=threads_list, totals=totals, patients=[dict(p) for p in patients],
-                           quick=quick, open_pid=request.args.get("p", type=int))
+                           quick=quick, open_pid=request.args.get("p", type=int), chats=chats, chat_url=chat_url,
+                           chat_qr=qr_svg(chat_url), tg=tg, bot_today=bot_today)
 
 
 def close_thread(con, who, pid):
@@ -1421,8 +1441,13 @@ def message_reply(pid):
         flash("Write a reply first")
         return redirect(url_for("messages", p=pid))
     who = actor()
-    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at) VALUES (?,?,?,?,?,?,?)",
-             (pid, "out", "staff reply", body, "sent", iso(now()), iso(now())))
+    chats = con.execute("SELECT * FROM chat_sessions WHERE patient_id=? ORDER BY updated_at DESC", (pid,)).fetchall()
+    ch = chats[0]["channel"] if chats else "sms"
+    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at, channel) VALUES (?,?,?,?,?,?,?,?)",
+             (pid, "out", "staff reply", body, "sent", iso(now()), iso(now()), ch))
+    for c in chats:
+        if c["channel"] == "telegram" and tg_token():
+            tg_send(c["ext_id"], {"text": body})
     n = close_thread(con, who, pid)
     db.log(con, who, "replied", "messages", pid, f"To {p['name']}: {body[:80]}")
     con.commit()
@@ -1542,6 +1567,180 @@ def voice_ask():
     con.close()
     out.update(heard=text, source=source)
     return jsonify(out)
+
+
+# ------------------------------------------------------------------ patient chatbot: web chat page and Telegram
+
+def bot_run(con, channel, ext_id, text):
+    import bot
+    return bot.run(con, channel, ext_id, text, HOSPITAL,
+                   lambda c, who, pid, sid, note, quiet=False: book_exact_slot(c, who, pid, sid, note, quiet=quiet),
+                   lambda c, who, aid, sid: move_appointment(c, who, aid, sid, notify=False))
+
+
+@app.route("/chat")
+def chat_page():
+    """The patient side: a phone-style chat. Patients don't sign in; the bot asks who they are."""
+    if not session.get("chat_sid"):
+        session["chat_sid"] = os.urandom(12).hex()
+    con = db.connect()
+    s = con.execute("SELECT * FROM chat_sessions WHERE channel='web' AND ext_id=?", (session["chat_sid"],)).fetchone()
+    history = []
+    if s and s["patient_id"]:
+        history = [dict(m) for m in con.execute("SELECT id, direction, body, created_at FROM messages WHERE patient_id=? AND channel='web' "
+                                                "ORDER BY id DESC LIMIT 30", (s["patient_id"],))][::-1]
+    elif s:
+        history = [{"id": 0, "direction": d, "body": b, "created_at": t} for d, b, t in json.loads(s["data"] or "{}").get("pre", [])]
+    last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
+    con.close()
+    return render_template("chat.html", hospital=HOSPITAL, history=history, last_id=last, staff=bool(session.get("user")))
+
+
+@app.post("/chat/send")
+def chat_send():
+    if not session.get("chat_sid"):
+        session["chat_sid"] = os.urandom(12).hex()
+    text = (request.form.get("text") or "").strip()[:500]
+    con = db.connect()
+    try:
+        replies = bot_run(con, "web", session["chat_sid"], text)
+        con.commit()
+        last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
+    except Exception:
+        app.logger.exception("chatbot")
+        con.rollback()
+        replies, last = [{"text": "Sorry, something went wrong. Please try again, or call " + HOSPITAL["phone"], "buttons": []}], 0
+    con.close()
+    return jsonify(replies=replies, last_id=last)
+
+
+@app.get("/chat/poll")
+def chat_poll():
+    """Staff replies that arrived since the page last looked."""
+    after = request.args.get("after", 0, type=int)
+    con = db.connect()
+    s = con.execute("SELECT * FROM chat_sessions WHERE channel='web' AND ext_id=?", (session.get("chat_sid", ""),)).fetchone()
+    rows = []
+    if s and s["patient_id"]:
+        rows = [{"id": m["id"], "text": m["body"]} for m in con.execute(
+            "SELECT * FROM messages WHERE patient_id=? AND id>? AND direction='out' AND kind='staff reply' ORDER BY id", (s["patient_id"], after))]
+    last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
+    con.close()
+    return jsonify(messages=rows, last_id=max([after, last]))
+
+
+@app.post("/chat/reset")
+def chat_reset():
+    session.pop("chat_sid", None)
+    return redirect(url_for("chat_page"))
+
+
+TG_API = "https://api.telegram.org/bot{token}/{method}"
+_tg_name = {}
+
+
+def tg_token():
+    return (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+
+
+def tg_secret():
+    import hashlib
+    return os.environ.get("TELEGRAM_WEBHOOK_SECRET") or hashlib.sha256(("wardline" + tg_token()).encode()).hexdigest()[:32]
+
+
+def tg_call(method, payload, timeout=8):
+    import urllib.request
+    req = urllib.request.Request(TG_API.format(token=tg_token(), method=method), data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except Exception as e:
+        app.logger.warning("telegram %s failed: %s", method, e)
+        return {"ok": False, "description": str(e)}
+
+
+def tg_send(chat_id, reply):
+    if reply.get("contact"):
+        label = "আমার নম্বর শেয়ার করুন" if re.search(r"[\u0980-\u09FF]", reply["text"]) else "Share my phone number"
+        markup = {"keyboard": [[{"text": label, "request_contact": True}]], "resize_keyboard": True, "one_time_keyboard": True}
+    elif reply.get("buttons"):
+        rows, row = [], []
+        for b in reply["buttons"]:
+            row.append({"text": b})
+            if len(row) == (3 if all(len(x) <= 3 for x in reply["buttons"]) else 1):
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        markup = {"keyboard": rows, "resize_keyboard": True, "one_time_keyboard": True}
+    else:
+        markup = {"remove_keyboard": True}
+    return tg_call("sendMessage", {"chat_id": chat_id, "text": reply["text"], "reply_markup": markup})
+
+
+def tg_bot_name():
+    if tg_token() and tg_token() not in _tg_name:
+        r = tg_call("getMe", {}, timeout=4)
+        if r.get("ok"):
+            _tg_name[tg_token()] = r["result"]["username"]
+    return _tg_name.get(tg_token())
+
+
+@app.post("/telegram/hook")
+def telegram_hook():
+    if not tg_token() or request.headers.get("X-Telegram-Bot-Api-Secret-Token") != tg_secret():
+        return ("forbidden", 403)
+    up = request.get_json(silent=True) or {}
+    msg = up.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    if not chat_id or (msg.get("chat") or {}).get("type") != "private":
+        return jsonify(ok=True)
+    text = msg.get("text") or ((msg.get("contact") or {}).get("phone_number")) or ""
+    if not text:
+        tg_send(chat_id, {"text": "Please send text. লেখা পাঠান।"})
+        return jsonify(ok=True)
+    con = db.connect()
+    try:
+        replies = bot_run(con, "telegram", str(chat_id), text[:500])
+        con.commit()
+    except Exception:
+        app.logger.exception("telegram bot")
+        con.rollback()
+        replies = [{"text": "Sorry, something went wrong. Please try again, or call " + HOSPITAL["phone"]}]
+    con.close()
+    for r in replies:
+        tg_send(chat_id, r)
+    return jsonify(ok=True)
+
+
+@app.post("/telegram/setup")
+def telegram_setup():
+    """Point the Telegram bot at this site. Needs TELEGRAM_BOT_TOKEN and a public https address (Vercel)."""
+    if not tg_token():
+        flash("Add TELEGRAM_BOT_TOKEN in Vercel first, then redeploy")
+        return redirect(url_for("messages"))
+    url = url_for("telegram_hook", _external=True, _scheme="https")
+    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message"], "drop_pending_updates": True})
+    name = tg_bot_name()
+    flash(f"Telegram connected. Patients can message @{name}" if r.get("ok") and name else f"Telegram said: {r.get('description', 'no answer')}")
+    return redirect(url_for("messages"))
+
+
+@app.post("/messages/<int:pid>/bot")
+def message_bot_toggle(pid):
+    """Staff take a chat over (the bot goes quiet) or hand it back."""
+    con = db.connect()
+    rows = con.execute("SELECT * FROM chat_sessions WHERE patient_id=?", (pid,)).fetchall()
+    paused = 0 if rows and all(r["bot_paused"] for r in rows) else 1
+    for r in rows:
+        db.write(con, actor(), "UPDATE chat_sessions SET bot_paused=? WHERE id=?", (paused, r["id"]))
+    p = con.execute("SELECT name FROM patients WHERE id=?", (pid,)).fetchone()
+    db.log(con, actor(), "took over chat" if paused else "handed chat back to bot", "chat_sessions", pid, p["name"])
+    con.commit()
+    con.close()
+    flash(f"You're handling {p['name']}'s chat. The bot stays quiet" if paused else f"The bot is answering {p['name']} again")
+    return redirect(url_for("messages", p=pid))
 
 
 @app.route("/exceptions")
