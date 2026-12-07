@@ -174,6 +174,8 @@ Questions:
 - stock_days {"item": "<item in English, e.g. gloves, saline, N95, syringe, paracetamol>"}   how long a supply will last
 - patient_bill {"name": "<patient name in English letters>"}
 - messages_pending {}                   patient messages that still need a reply
+- appointments_today {"doctor": "<doctor or clinic in English or null>"}   today's appointments, how many, who is next
+- briefing {}                           today's update: what needs doing across the hospital
 Screen:
 - open_page {"page": "overview|exceptions|patients|schedule|beds|staffing|supplies|billing|packages|messages|agents|audit"}
 - show {"page": "beds|supplies|messages|schedule|staffing|null", "filter": "available|due|cleaning|long|need|soon|ctrl|needs|nurse|queued|come|waiting|seen|open|late|missed|gaps"}

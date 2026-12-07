@@ -35,7 +35,7 @@ def taka(n, lang):
 def is_bangla(text):
     if re.search(r"[ঀ-৿]", text):
         return True
-    return bool(re.search(r"\b(koyta|koyjon|khali|ache|achhe|ase|nai|koto|koydin|cholbe|kholo|dekhao|chalao|ajke|aj|rate|kal|er|e|ki|kি|kon|kothay|dibo|debo|hole|korbo|koro|amar|ami|ekhon|baki|osudh|oshudh|jor)\b", text.lower()))
+    return bool(re.search(r"\b(koyta|koyjon|khali|ache|achhe|ase|nai|koto|koydin|cholbe|kholo|dekhao|chalao|ajke|aj|rate|kal|er|e|ki|kি|kon|kothay|dibo|debo|hole|korbo|koro|amar|ami|ekhon|baki|osudh|oshudh|jor|ajker|dao|daw|bolo|kaj|dekhao|koyti|kon|kara)\b", text.lower()))
 
 
 # ------------------------------------------------------------------ understanding without AI
@@ -154,6 +154,14 @@ def _rule_parse(text, is_clinical, page, lang):
             return out(cmd, name=name_from(text, pat))
     if is_clinical(text) or re.search(r"(ওষুধ|ঔষধ|medicine dibo|osudh|oshudh|dose|ডোজ|জ্বর|ব্যথা)", t):
         return out("clinical")
+    if re.search(r"(update|আপডেট|briefing|brief|summary|সামারি|ki obostha|কী অবস্থা|কি অবস্থা|ki ki kaj|কী কী কাজ|কি কি কাজ|kaj baki|কাজ বাকি|"
+                 r"what'?s pending|what should i do|ki korte hobe|কী করতে হবে|today'?s status|ajker khobor|আজকের খবর)", t):
+        return out("briefing")
+    if re.search(r"(appo?i?n?t?ment|appoinment|অ্যাপয়েন্ট|অ্যাপয়েন্ট|serial|সিরিয়াল|visit|ভিজিট|opd)", t) and \
+            re.search(r"(aj|ajke|today|আজ|ki ki|কী কী|কি কি|koyta|কয়টা|কয়টা|how many|list|kara|কারা|ke ke|কে কে|ache|আছে)", t):
+        doc = next((d for d in ("shahana", "monirul", "rubaiya", "ashraf", "tahmina", "faisal", "medicine", "ortho", "paediatric", "pediatric",
+                                "cardio", "obstet", "surgery") if d in t), None)
+        return out("appointments_today", doctor=doc)
     # filters on a page
     if re.search(r"(dekhao|দেখাও|show|filter|list|gulo|গুলো|only|shudhu|শুধু)", t):
         target = next((pg for pg, pat in PAGE_WORDS if re.search(pat, t)), None) or page
@@ -357,6 +365,59 @@ def answer(con, cmd, H):
             r["text"] = (f"{name} চালানো হয়েছে। ফলাফল স্ক্রিনে দেখুন।" if B else
                          f"Ran {'all agents' if agent == 'all' else H['AGENTS'][agent].name}. The results are on screen.")
             return r
+
+    if c == "appointments_today":
+        rows = con.execute("SELECT a.*, p.name pname, pr.name prov, pr.clinic FROM appointments a JOIN patients p ON p.id=a.patient_id "
+                           "JOIN providers pr ON pr.id=a.provider_id WHERE date(a.start)=? AND a.status!='cancelled' ORDER BY a.start",
+                           (date.today().isoformat(),)).fetchall()
+        doc = (a.get("doctor") or "").lower()
+        if doc:
+            rows = [x for x in rows if any(w in (x["prov"] + " " + x["clinic"]).lower() for w in re.findall(r"[a-z]{4,}", doc))]
+        r["link"] = H["url_for"]("schedule")
+        if not rows:
+            r["text"] = "আজ কোনো অ্যাপয়েন্টমেন্ট নেই।" if B else "There are no appointments today."
+            return r
+        n = len(rows)
+        seen = sum(x["status"] in ("completed", "billed") for x in rows)
+        waiting = sum(x["status"] == "checked in" for x in rows)
+        nos = sum(x["status"] == "no-show" for x in rows)
+        now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+        coming = [x for x in rows if x["status"] == "booked" and x["start"] >= now_s]
+        who = rows[0]["prov"] if doc else None
+        nxt = coming[:3]
+        r["chips"] = [f"{x['start'][11:16]} · {x['pname']} · {x['prov'].replace('Dr. ', '')}" for x in nxt]
+        if B:
+            head = (f"আজ {who} এর" if who else "আজ মোট") + f" {bn(n)}টা অ্যাপয়েন্টমেন্ট। {bn(seen)} জনকে দেখা হয়েছে, {bn(waiting)} জন ওয়েটিং রুমে, {bn(len(coming))} জন এখনো আসবেন।"
+            if nos:
+                head += f" {bn(nos)} জন আসেননি।"
+            if nxt:
+                head += " পরের রোগী: " + ", ".join(f"{bn(x['start'][11:16])} এ {x['pname']}" for x in nxt) + "।"
+        else:
+            head = (f"{who} has" if who else "There are") + f" {n} appointments today: {seen} seen, {waiting} waiting, {len(coming)} still to come."
+            if nos:
+                head += f" {nos} no-shows."
+            if nxt:
+                head += " Next: " + ", ".join(f"{x['pname']} at {x['start'][11:16]}" for x in nxt) + "."
+        if not doc:
+            per = {}
+            for x in rows:
+                per.setdefault(x["prov"], 0)
+                per[x["prov"]] += 1
+            r["detail"] = [f"{k}: {v}" for k, v in per.items()]
+        r["text"] = head
+        return r
+
+    if c == "briefing":
+        items = H["briefing"](con)
+        r["link"] = H["url_for"]("overview")
+        if not items:
+            r["text"] = "আজ জরুরি কিছু বাকি নেই। সব ঠিক আছে।" if B else "Nothing urgent right now. Everything is on track."
+            return r
+        top = items[:5]
+        r["chips"] = [i[2] for i in top]
+        r["text"] = (f"আজকের আপডেট, {bn(len(items))}টা কাজ বাকি। " + " ".join(f"{bn(k + 1)}) {i[0]}।" for k, i in enumerate(top))) if B else \
+            (f"Today's update, {len(items)} things need you. " + " ".join(f"{k + 1}) {i[1]}." for k, i in enumerate(top)))
+        return r
 
     if c == "show":
         pg, f = a.get("page"), a.get("filter")

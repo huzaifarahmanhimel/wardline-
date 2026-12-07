@@ -1565,6 +1565,51 @@ def message_send(pid):
     return message_reply(pid)
 
 
+def voice_briefing(con):
+    """Today's to-do list in plain words, Bangla and English, most urgent first: (bangla, english, short chip)."""
+    t = date.today().isoformat()
+    q = lambda sql, *p: con.execute(sql, p).fetchone()[0]
+    out = []
+    n = q("SELECT COUNT(*) FROM exceptions WHERE status='open'")
+    if n:
+        out.append((f"{bn_num(n)}টা সিদ্ধান্ত আপনার অনুমোদনের অপেক্ষায়", f"{n} decisions are waiting for sign-off", f"{n} to sign off"))
+    n = q("SELECT COUNT(DISTINCT patient_id) FROM messages WHERE direction='in' AND status='with nurse'")
+    if n:
+        out.append((f"{bn_num(n)} জন রোগীকে নার্সের ফোন করতে হবে", f"{n} patients need a nurse to call back", f"{n} nurse calls"))
+    n = q("SELECT COUNT(*) FROM bed_requests WHERE status='waiting'")
+    if n:
+        free = q("SELECT COUNT(*) FROM beds WHERE status='available'")
+        out.append((f"{bn_num(n)} জন বেডের অপেক্ষায়, খালি আছে {bn_num(free)}টা", f"{n} patients are waiting for a bed, {free} free", f"{n} need beds"))
+    w = waiting_now(con)
+    if w and w[0]["wait"] >= 20:
+        out.append((f"{w[0]['name']} {bn_num(w[0]['wait'])} মিনিট ধরে অপেক্ষা করছেন", f"{w[0]['name']} has waited {w[0]['wait']} minutes", f"{w[0]['wait']} min wait"))
+    n = q("SELECT COUNT(*) FROM admissions WHERE status='admitted' AND expected_discharge<=?", t)
+    if n:
+        out.append((f"আজ {bn_num(n)} জনের ছুটি হওয়ার কথা", f"{n} patients are due out today", f"{n} due out"))
+    st = roster_state(con)
+    if st["has_roster"] and st["totals"]["gaps"]:
+        out.append((f"এই সপ্তাহে {bn_num(st['totals']['gaps'])}টা নার্স শিফট খালি", f"{st['totals']['gaps']} nurse shifts are uncovered this week", "shift gaps"))
+    elif not st["has_roster"]:
+        out.append(("এই সপ্তাহের নার্স রোস্টার এখনো বানানো হয়নি", "This week's nurse roster isn't built yet", "no roster"))
+    n = q("SELECT COUNT(DISTINCT patient_id) FROM messages WHERE direction='in' AND status IN ('new','with front desk')")
+    if n:
+        out.append((f"{bn_num(n)}টা মেসেজের রিপ্লাই বাকি", f"{n} messages need a reply", f"{n} replies"))
+    s = stock_state(con)["totals"]
+    if s["low"]:
+        out.append((f"{bn_num(s['low'])}টা জিনিস অর্ডার করতে হবে", f"{s['low']} supplies are below the reorder point", f"{s['low']} to reorder"))
+    n = q("SELECT COUNT(*) FROM purchase_orders WHERE status='pending approval'")
+    if n:
+        out.append((f"{bn_num(n)}টা অর্ডার অনুমোদনের অপেক্ষায়", f"{n} orders need approval", f"{n} orders"))
+    n = q("SELECT COUNT(*) FROM appointments WHERE date(start)=? AND status='booked' AND start < ?", t, iso(now() - timedelta(minutes=90)))
+    if n:
+        out.append((f"আজ {bn_num(n)} জন রোগী আসেননি, no-show মার্ক করা বাকি", f"{n} visits today never checked in", f"{n} missed"))
+    return out
+
+
+def bn_num(n):
+    return str(n).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+
+
 def waiting_now(con):
     rows = con.execute("SELECT a.*, p.name, pr.name prov FROM appointments a JOIN patients p ON p.id=a.patient_id "
                        "JOIN providers pr ON pr.id=a.provider_id WHERE date(a.start)=? AND a.status='checked in'",
@@ -1604,7 +1649,8 @@ def voice_ask():
     page_key = next((k for k in ("beds", "supplies", "messages", "schedule", "staffing") if page.startswith("/" + k)), None)
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
-    FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds"}
+    FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds",
+            "appointments_today", "briefing"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:
@@ -1617,7 +1663,7 @@ def voice_ask():
         cmd = {"command": "clinical", "args": {}, "lang": cmd["lang"]}
     con = db.connect()
     H = {"bed_board": bed_board, "roster_state": roster_state, "stock_state": stock_state, "bill_detail": bill_detail,
-         "url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS, "schedule_today": waiting_now}
+         "url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS, "schedule_today": waiting_now, "briefing": voice_briefing}
     try:
         out = voice.answer(con, cmd, H)
     except Exception as e:  # never let a voice question break the page
