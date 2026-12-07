@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 import math
 import json
@@ -101,6 +102,17 @@ def _fromjson(s):
 def _initials(name):
     parts = [p for p in (name or "").replace("Dr.", "").split() if p]
     return "".join(p[0] for p in parts[:2]).upper()
+
+
+import hashlib as _hl
+ASSET_V = _hl.md5(b"".join((Path(__file__).parent / "public" / "static" / f).read_bytes()
+                          for f in ("style.css", "voice.js"))).hexdigest()[:8]
+
+
+@app.context_processor
+def _asset_version():
+    # new file contents → new URL, so browsers never mix a fresh page with an old stylesheet
+    return {"asset_v": ASSET_V}
 
 
 @app.template_filter("todate")

@@ -6,7 +6,7 @@
 <title>{% block title %}{% endblock %} · Wardline</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_v) }}">
 </head>
 <body>
 {% set here = request.endpoint %}
@@ -104,7 +104,7 @@
     <button type="button" class="vmic" id="vmic" aria-label="Hold to talk">{{ ui.icon('mic') }}</button>
   </form>
 </section>
-<script src="{{ url_for('static', filename='voice.js') }}" defer></script>
+<script src="{{ url_for('static', filename='voice.js', v=asset_v) }}" defer></script>
 {% endif %}
 </body>
 </html>
