@@ -21,7 +21,7 @@
         <div class="field"><label for="language">Preferred language</label>
           <select id="language" name="language">{% for l in ['Bangla', 'English'] %}<option {{ 'selected' if p.language == l }}>{{ l }}</option>{% endfor %}</select></div>
         <div class="field"><label for="channel">Reach by</label>
-          <select id="channel" name="channel">{% for c in ['SMS', 'WhatsApp', 'Phone call', 'Telegram', 'Web chat'] %}<option {{ 'selected' if p.channel == c }}>{{ c }}</option>{% endfor %}</select></div>
+          <select id="channel" name="channel">{% for c in ['SMS', 'WhatsApp', 'Phone call', 'Telegram'] %}<option {{ 'selected' if p.channel == c }}>{{ c }}</option>{% endfor %}</select></div>
       </div>
       <div class="field"><label for="district">District</label>
         <select id="district" name="district">{% if not p.district %}<option value="" selected>Not recorded</option>{% endif %}{% for d in districts %}<option {{ 'selected' if p.district == d }}>{{ d }}</option>{% endfor %}</select></div>

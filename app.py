@@ -30,8 +30,7 @@ def _ensure_db_and_login():
     if not db.DB_PATH.exists():
         db.init()
     # Demo sign-in: every page needs a name first. The daily cron and static files don't.
-    if request.endpoint in ("login", "static", "cron_run_agents", "chat_page", "chat_send", "chat_poll", "chat_reset",
-                            "telegram_hook") or session.get("user"):
+    if request.endpoint in ("login", "static", "cron_run_agents", "telegram_hook") or session.get("user"):
         return None
     return redirect(url_for("login", next=request.path))
 
@@ -1425,11 +1424,11 @@ def messages():
     bot_today = con.execute("SELECT COUNT(*) c FROM appointments WHERE created_by='scheduling' AND date(created_at)=? "
                             "AND patient_id IN (SELECT patient_id FROM chat_sessions)", (date.today().isoformat(),)).fetchone()["c"]
     con.close()
-    chat_url = url_for("chat_page", _external=True)
     tg = {"token": bool(tg_token()), "name": tg_bot_name() if tg_token() else None, "status": tg_status()}
+    chat_url = f"https://t.me/{tg['name']}" if tg["name"] else None
     return render_template("messages.html", threads=threads_list, totals=totals, patients=[dict(p) for p in patients],
                            quick=quick, open_pid=request.args.get("p", type=int), chats=chats, chat_url=chat_url,
-                           chat_qr=qr_svg(chat_url), tg=tg, bot_today=bot_today)
+                           chat_qr=qr_svg(chat_url) if chat_url else "", tg=tg, bot_today=bot_today)
 
 
 def close_thread(con, who, pid):
@@ -1589,63 +1588,6 @@ def bot_run(con, channel, ext_id, text):
     return bot.run(con, channel, ext_id, text, HOSPITAL,
                    lambda c, who, pid, sid, note, quiet=False: book_exact_slot(c, who, pid, sid, note, quiet=quiet),
                    lambda c, who, aid, sid: move_appointment(c, who, aid, sid, notify=False))
-
-
-@app.route("/chat")
-def chat_page():
-    """The patient side: a phone-style chat. Patients don't sign in; the bot asks who they are."""
-    if not session.get("chat_sid"):
-        session["chat_sid"] = os.urandom(12).hex()
-    con = db.connect()
-    s = con.execute("SELECT * FROM chat_sessions WHERE channel='web' AND ext_id=?", (session["chat_sid"],)).fetchone()
-    history = []
-    if s and s["patient_id"]:
-        history = [dict(m) for m in con.execute("SELECT id, direction, body, created_at FROM messages WHERE patient_id=? AND channel='web' "
-                                                "ORDER BY id DESC LIMIT 30", (s["patient_id"],))][::-1]
-    elif s:
-        history = [{"id": 0, "direction": d, "body": b, "created_at": t} for d, b, t in json.loads(s["data"] or "{}").get("pre", [])]
-    last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
-    con.close()
-    return render_template("chat.html", hospital=HOSPITAL, history=history, last_id=last, staff=bool(session.get("user")))
-
-
-@app.post("/chat/send")
-def chat_send():
-    if not session.get("chat_sid"):
-        session["chat_sid"] = os.urandom(12).hex()
-    text = (request.form.get("text") or "").strip()[:500]
-    con = db.connect()
-    try:
-        replies = bot_run(con, "web", session["chat_sid"], text)
-        con.commit()
-        last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
-    except Exception:
-        app.logger.exception("chatbot")
-        con.rollback()
-        replies, last = [{"text": "Sorry, something went wrong. Please try again, or call " + HOSPITAL["phone"], "buttons": []}], 0
-    con.close()
-    return jsonify(replies=replies, last_id=last)
-
-
-@app.get("/chat/poll")
-def chat_poll():
-    """Staff replies that arrived since the page last looked."""
-    after = request.args.get("after", 0, type=int)
-    con = db.connect()
-    s = con.execute("SELECT * FROM chat_sessions WHERE channel='web' AND ext_id=?", (session.get("chat_sid", ""),)).fetchone()
-    rows = []
-    if s and s["patient_id"]:
-        rows = [{"id": m["id"], "text": m["body"]} for m in con.execute(
-            "SELECT * FROM messages WHERE patient_id=? AND id>? AND direction='out' AND kind='staff reply' ORDER BY id", (s["patient_id"], after))]
-    last = con.execute("SELECT COALESCE(MAX(id),0) m FROM messages").fetchone()["m"]
-    con.close()
-    return jsonify(messages=rows, last_id=max([after, last]))
-
-
-@app.post("/chat/reset")
-def chat_reset():
-    session.pop("chat_sid", None)
-    return redirect(url_for("chat_page"))
 
 
 TG_API = "https://api.telegram.org/bot{token}/{method}"
