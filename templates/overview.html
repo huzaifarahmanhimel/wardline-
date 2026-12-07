@@ -134,24 +134,33 @@
 
       {# 6. Clinic availability #}
       <section class="card">
-        <div class="card-head flat"><h2>Clinic availability</h2><span class="mono muted">Next open slot</span></div>
-        <ul class="clinics">
+        <div class="card-head flat"><h2>Clinic availability</h2><span class="mono muted">Today</span></div>
+        <ul class="clinics2">
           {% for c in clinics %}
           <li>
-            <span class="av">{{ c.p.name|initials }}</span>
-            <div class="body">
-              <div class="nm">{{ c.p.name }}</div>
-              <div class="meta">{{ c.p.clinic }} · {{ c.p.room }}</div>
-            </div>
-            <div class="right">
-              {% if c.waiting %}<div class="status"><span class="dot warn"></span>{{ c.waiting }} waiting</div>
-              {% elif c.left %}<div class="status"><span class="dot ok"></span>{{ c.left }} open today</div>
-              {% else %}<div class="status"><span class="dot"></span>Full today</div>{% endif %}
-              <div class="mono muted">{{ c.next|dt('%a %H:%M') if c.next else 'No slots' }}</div>
+            <a class="cl-main" href="{{ url_for('schedule', doc=c.p.id) }}">
+              <span class="av">{{ c.p.name|initials }}</span>
+              <span class="cl-body">
+                <span class="cl-top"><span class="nm">{{ c.p.name }}</span>
+                  {% if c.waiting %}<span class="cl-st warn"><span class="dot warn"></span>{{ c.waiting }} waiting</span>
+                  {% elif c.left %}<span class="cl-st"><span class="dot ok"></span>{{ c.left }} open</span>
+                  {% else %}<span class="cl-st muted"><span class="dot"></span>Full today</span>{% endif %}
+                </span>
+                <span class="meta">{{ c.p.clinic }} · {{ c.p.room }}</span>
+                <span class="cl-bar" title="{{ c.seen }} seen, {{ c.waiting }} waiting, {{ c.booked }} still to come, {{ c.left }} open">
+                  <i class="s" style="width:{{ c.bar[0] }}%"></i><i class="w" style="width:{{ c.bar[1] }}%"></i><i class="b" style="width:{{ c.bar[2] }}%"></i>
+                </span>
+                <span class="cl-nums mono muted">{{ c.seen }} seen · {{ c.booked }} to come{% if c.no %} · {{ c.no }} no-show{% endif %}</span>
+              </span>
+            </a>
+            <div class="cl-next">
+              <span class="mono muted">{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}</span>
+              {% if c.next %}<a class="btn small" href="{{ url_for('schedule', date=c.next[:10], doc=c.p.id, slot=c.next_slot) }}">Book</a>{% endif %}
             </div>
           </li>
           {% endfor %}
         </ul>
+        <div class="cl-key muted"><span><i class="s"></i>Seen</span><span><i class="w"></i>Waiting</span><span><i class="b"></i>To come</span><span><i></i>Open</span></div>
       </section>
     </div>
   </div>

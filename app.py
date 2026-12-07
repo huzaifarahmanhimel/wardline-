@@ -226,16 +226,24 @@ def overview():
                   ("Checked in", "checked", [a for a in appts if a["status"] == "checked in"]),
                   ("Seen", "seen", [a for a in appts if a["status"] in ("completed", "billed")])]
 
-    # clinic availability
+    # clinic availability: today's load per doctor and the next slot anyone can book
     clinics = []
     for p in con.execute("SELECT * FROM providers"):
-        with_pt = con.execute("SELECT COUNT(*) c FROM appointments WHERE provider_id=? AND date(start)=? AND status='checked in'",
-                              (p["id"], t)).fetchone()["c"]
-        nxt = con.execute("SELECT start FROM slots WHERE provider_id=? AND status='free' AND start>? ORDER BY start LIMIT 1",
+        day = {r["status"]: r["c"] for r in con.execute(
+            "SELECT a.status, COUNT(*) c FROM appointments a WHERE a.provider_id=? AND date(a.start)=? "
+            "AND a.status NOT IN ('cancelled') GROUP BY a.status", (p["id"], t))}
+        slots_today = con.execute("SELECT COUNT(*) c FROM slots WHERE provider_id=? AND date(start)=?", (p["id"], t)).fetchone()["c"]
+        nxt = con.execute("SELECT * FROM slots WHERE provider_id=? AND status='free' AND start>? ORDER BY start LIMIT 1",
                           (p["id"], iso(now()))).fetchone()
         left = con.execute("SELECT COUNT(*) c FROM slots WHERE provider_id=? AND date(start)=? AND status='free' AND start>?",
                            (p["id"], t, iso(now()))).fetchone()["c"]
-        clinics.append({"p": p, "waiting": with_pt, "next": nxt["start"] if nxt else None, "left": left})
+        seen = day.get("completed", 0) + day.get("billed", 0)
+        waiting = day.get("checked in", 0)
+        booked = day.get("booked", 0)
+        total = max(slots_today, 1)
+        clinics.append({"p": p, "waiting": waiting, "seen": seen, "booked": booked, "left": left, "no": day.get("no-show", 0),
+                        "next": nxt["start"] if nxt else None, "next_slot": nxt["id"] if nxt else None, "slots": slots_today,
+                        "bar": [round(seen / total * 100, 1), round(waiting / total * 100, 1), round(booked / total * 100, 1)]})
 
     exceptions = con.execute("SELECT * FROM exceptions WHERE status='open' ORDER BY created_at DESC LIMIT 5").fetchall()
     activity = con.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8").fetchall()

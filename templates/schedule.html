@@ -296,6 +296,9 @@
     finally { btn.disabled = false; }
   });
 
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('doc')) { const b = document.querySelector(`.doc-filter [data-doc="${CSS.escape(qs.get('doc'))}"]`); if (b) b.click(); }
+  if (qs.get('slot')) { const s = document.querySelector(`[data-slot="${CSS.escape(qs.get('slot'))}"]`); if (s) { s.scrollIntoView({block: 'center'}); s.click(); } }
   const nowRow = document.querySelector('.tl-row.now');
   if (nowRow && {{ 'true' if is_today else 'false' }} && window.innerWidth > 760) nowRow.closest('.tl').scrollTop = nowRow.offsetTop - 120;
 }
