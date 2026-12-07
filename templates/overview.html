@@ -1,76 +1,120 @@
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="page-head ov-head">
   <div>
+    <p class="ov-hello">{{ greet }}, {{ session.user.name if session.user else 'there' }}</p>
     <h1>Hospital operations today</h1>
-    <p class="sub">Visits, beds, supplies and messages run by the admin agents. Anything outside the rules waits for a person.</p>
+    <p class="sub">The agents run visits, beds, supplies and messages. Below is what still needs a person, most urgent first.</p>
   </div>
-  <a class="btn" href="{{ url_for('schedule') }}">{{ ui.icon('calendar') }}New appointment</a>
+  <div class="row-actions ov-actions">
+    <a class="btn" href="{{ url_for('schedule') }}">{{ ui.icon('calendar') }}New appointment</a>
+  </div>
 </div>
 
-{# 1. Stat cards #}
-<div class="stats">
-  <div class="card stat lead">
+{# 1. Stat cards, each opens its page #}
+<div class="stats ov-stats">
+  <a class="card stat lead" href="{{ url_for('schedule') }}">
     <div class="label">Outpatient visits today</div>
     <span class="ic">{{ ui.icon('calendar') }}</span>
     <div class="figure num">{{ stats.visits_today }}</div>
     <div class="note"><span class="{{ 'pos' if stats.visits_delta >= 0 else 'neg' }}">{{ '%+d'|format(stats.visits_delta) }}</span> vs yesterday</div>
-  </div>
-  <div class="card stat">
+  </a>
+  <a class="card stat" href="{{ url_for('beds') }}">
     <div class="label">Beds occupied</div>
     <span class="ic">{{ ui.icon('bed') }}</span>
     <div class="figure num">{{ stats.occupied }}<small> of {{ stats.total_beds }}</small></div>
-    <div class="note">{{ stats.occupancy }}% occupancy, {{ stats.free }} free</div>
-  </div>
-  <div class="card stat">
+    <div class="note">{{ stats.occupancy }}% full, {{ stats.free }} free</div>
+  </a>
+  <a class="card stat" href="{{ url_for('beds', f='due') }}">
     <div class="label">Due out today</div>
     <span class="ic">{{ ui.icon('logout') }}</span>
     <div class="figure num">{{ stats.discharges_today }}</div>
-    <div class="note">{{ stats.waiting }} {{ 'patient' if stats.waiting == 1 else 'patients' }} waiting for a bed</div>
-  </div>
-  <div class="card stat">
-    <div class="label">Supplies below reorder point</div>
+    <div class="note">{{ stats.waiting }} waiting for a bed</div>
+  </a>
+  <a class="card stat" href="{{ url_for('supplies', f='need') }}">
+    <div class="label">Supplies to reorder</div>
     <span class="ic">{{ ui.icon('package') }}</span>
     <div class="figure num">{{ stats.low_stock }}</div>
-    <div class="note">{{ stats.pending_po }} {{ 'order' if stats.pending_po == 1 else 'orders' }} waiting for sign-off</div>
-  </div>
+    <div class="note">{{ stats.pending_po }} {{ 'order' if stats.pending_po == 1 else 'orders' }} need sign-off</div>
+  </a>
 </div>
 
 <div class="dash">
   <div class="stack">
-    {# 2. Appointment board #}
+    {# 2. Do next: every page's urgent work in one list #}
+    <section class="card">
+      <div class="card-head flat"><h2>Do next</h2><span class="mono muted">{{ todo|length }} {{ 'item' if todo|length == 1 else 'items' }}</span></div>
+      {% if todo %}
+      <ul class="todo">
+        {% for t in todo %}
+        <li class="lv{{ t.level }}">
+          <a href="{{ t.link }}" class="todo-row">
+            <span class="todo-ic">{{ ui.icon(t.icon) }}</span>
+            <span class="todo-txt"><span class="todo-t">{{ t.title }}</span><span class="muted todo-s">{{ t.sub }}</span></span>
+            <span class="btn small {{ 'go' if t.level == 0 }}">{{ t.label }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="empty">{{ ui.icon('check') }} Nothing urgent right now</div>
+      {% endif %}
+    </section>
+
+    {# 3. Appointment board: columns on desktop, tabs on phones #}
     <section class="card">
       <div class="card-head flat">
         <h2>Today's appointment board</h2>
         <a class="mono muted" href="{{ url_for('schedule') }}">Full schedule</a>
       </div>
-      <div class="kanban">
+      <div class="kb-tabs" role="tablist">
+        {% for title, key, items in board_cols %}<button type="button" role="tab" data-col="{{ key }}" class="{{ 'on' if loop.index == 2 }}">{{ title }} <span class="mono">{{ items|length }}</span></button>{% endfor %}
+      </div>
+      <div class="kanban kb2">
         {% for title, key, items in board_cols %}
-        <div class="col">
+        <div class="col {{ 'on' if loop.index == 2 }}" data-col="{{ key }}">
           <div class="col-head">{{ ui.icon({'booked':'calendar','checked':'circlecheck','seen':'stetho'}[key]) }}{{ title }}<span class="n">{{ items|length }}</span></div>
-          {% for a in items[:4] %}
-          <div class="tick">
-            <span class="av">{{ a.pname|initials }}</span>
-            <div class="body">
-              <div class="nm">{{ a.pname }}</div>
-              <div class="meta">{{ a.start|dt('%H:%M') }} · {{ a.clinic }}</div>
-            </div>
+          {% for a in items[:5] %}
+          <div class="tick2">
+            <a class="tk-body" href="{{ url_for('patient_by_mrn', mrn=a.mrn) }}">
+              <span class="nm">{{ a.pname }}</span>
+              <span class="meta"><span class="mono">{{ a.start|dt('%H:%M') }}</span> · {{ a.clinic }}</span>
+            </a>
             {% if key == 'booked' %}
             <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
             {% elif key == 'checked' %}
-            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small">Seen</button></form>
-            {% else %}<span class="mono muted">{{ a.room }}</span>{% endif %}
+            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form>
+            {% else %}<span class="mono muted tk-room">{{ a.room }}</span>{% endif %}
           </div>
           {% else %}<div class="empty" style="padding:20px 8px">None yet</div>{% endfor %}
-          {% if items|length > 4 %}<a class="more" href="{{ url_for('schedule') }}">View all {{ items|length }}</a>{% endif %}
+          {% if items|length > 5 %}<a class="more" href="{{ url_for('schedule', f={'booked':'come','checked':'waiting','seen':'seen'}[key]) }}">View all {{ items|length }}</a>{% endif %}
         </div>
         {% endfor %}
       </div>
     </section>
 
+    {# 4. Wards at a glance #}
+    <section class="card">
+      <div class="card-head flat">
+        <h2>Wards</h2>
+        <div class="legend">
+          <span><i class="l-occ"></i>Occupied</span><span><i class="l-due"></i>Due out</span><span><i class="l-free"></i>Free</span><span><i class="l-clean"></i>Cleaning</span>
+        </div>
+      </div>
+      <ul class="wards-s">
+        {% for w in board %}
+        <li><a href="{{ url_for('beds') }}#ward-{{ w.ward.code }}" class="ws-row">
+          <span class="ws-name"><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</span>
+          <span class="ws-dots" aria-hidden="true">{% for b in w.beds %}<i class="{{ 'due' if b.due else b.status }}"></i>{% endfor %}</span>
+          <span class="ws-n mono"><b>{{ w.occupied }}</b>/{{ w.beds|length }}<span class="muted"> · {{ w.free }} free{% if w.due %} · {{ w.due }} due{% endif %}</span></span>
+        </a></li>
+        {% endfor %}
+      </ul>
+    </section>
+
     <div class="pair">
-      {# 3. Weekly visits chart #}
+      {# 5. Weekly visits chart #}
       <section class="card">
         <div class="card-head flat"><h2>Outpatient visits, last 7 days</h2><span class="mono muted">{{ week|sum(attribute='n') }} total</span></div>
         <div class="chart">
@@ -88,7 +132,7 @@
         </div>
       </section>
 
-      {# 4. Clinic availability #}
+      {# 6. Clinic availability #}
       <section class="card">
         <div class="card-head flat"><h2>Clinic availability</h2><span class="mono muted">Next open slot</span></div>
         <ul class="clinics">
@@ -110,50 +154,40 @@
         </ul>
       </section>
     </div>
-
-    {# 5. Bed board #}
-    <section class="card">
-      <div class="card-head">
-        <h2>Bed board</h2>
-        <div class="legend">
-          <span><i class="l-occ"></i>Occupied</span>
-          <span><i class="l-due"></i>Due out today</span>
-          <span><i class="l-free"></i>Free</span>
-          <span><i class="l-clean"></i>Cleaning</span>
-        </div>
-      </div>
-      <div class="board four">
-        {% for w in board %}
-        <div class="ward">
-          <div class="ward-head">
-            <h2><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</h2>
-            <span class="meta">{{ w.occupied }}/{{ w.beds|length }}</span>
-          </div>
-          <div class="beds">{% for b in w.beds %}{{ ui.bed_tile(b) }}{% endfor %}</div>
-        </div>
-        {% endfor %}
-      </div>
-    </section>
   </div>
 
-  {# 6. Right rail #}
+  {# 7. Right rail #}
   <aside class="rail">
     <section class="card">
       <div class="card-head flat">
         <h2>Needs a person</h2>
-        <a href="{{ url_for('exceptions') }}" class="mono muted">{{ open_exceptions }} open</a>
+        <a href="{{ url_for('exceptions') }}" class="mono muted">{{ open_exc }} open</a>
       </div>
       {% if exceptions %}
       <ul class="queue">
         {% for e in exceptions %}
         <li>
-          <div class="q-top"><span>{{ ui.agent_name(e.agent) }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
-          <div class="q-sum">{{ e.summary }}</div>
+          <a class="q-link" href="{{ url_for('exceptions') }}">
+            <div class="q-top"><span>{{ ui.agent_name(e.agent) }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
+            <div class="q-sum">{{ e.summary }}</div>
+          </a>
         </li>
         {% endfor %}
       </ul>
       <div style="padding:0 20px 16px"><a class="btn small" style="width:100%" href="{{ url_for('exceptions') }}">Review all {{ ui.icon('arrow') }}</a></div>
-      {% else %}<div class="empty">Nothing waiting. Run the agents to check.</div>{% endif %}
+      {% else %}<div class="empty">Nothing waiting for sign-off</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-head flat"><h2>Ask by voice</h2></div>
+      <div class="card-body ov-voice">
+        <p class="muted">Hold the mic in the corner and ask in Bangla or English</p>
+        <div class="vp-try">
+          <button type="button" data-ask-ov="C ward e koyta bed khali?">C ward e koyta bed khali?</button>
+          <button type="button" data-ask-ov="Gloves koydin cholbe?">Gloves koydin cholbe?</button>
+          <button type="button" data-ask-ov="Waiting room e koyjon ache?">Waiting room e koyjon ache?</button>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -166,4 +200,22 @@
     </section>
   </aside>
 </div>
+
+<script>
+{
+  // phone tabs for the appointment board
+  document.querySelectorAll('.kb-tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.kb-tabs button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.kb2 .col').forEach(c => c.classList.toggle('on', c.dataset.col === b.dataset.col));
+  }));
+  // example voice questions open the assistant and ask
+  document.querySelectorAll('[data-ask-ov]').forEach(b => b.addEventListener('click', () => {
+    const panel = document.getElementById('vpanel'), fab = document.getElementById('vfab');
+    if (!panel) return;
+    panel.hidden = false; fab.classList.add('on');
+    const input = document.getElementById('vtext'); input.value = b.dataset.askOv;
+    document.getElementById('vtype').requestSubmit();
+  }));
+}
+</script>
 {% endblock %}

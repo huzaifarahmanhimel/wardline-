@@ -41,8 +41,8 @@ def login():
     if request.method == "POST":
         name = " ".join(request.form.get("name", "").split())[:40]
         role = request.form.get("role") if request.form.get("role") in ROLES else ROLES[0]
-        if not name:
-            error = "Type your name to sign in"
+        if not any(ch.isalpha() for ch in name):
+            error = "Type your name to sign in, with at least one letter"
         elif not request.form.get("password"):
             error = "Type any password"
         else:
@@ -236,9 +236,73 @@ def overview():
     exceptions = con.execute("SELECT * FROM exceptions WHERE status='open' ORDER BY created_at DESC LIMIT 5").fetchall()
     activity = con.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8").fetchall()
     board = bed_board(con)
+    todo = do_next(con, stats, board)
+    open_exc = con.execute("SELECT COUNT(*) c FROM exceptions WHERE status='open'").fetchone()["c"]
     con.close()
+    hour = now().hour
+    greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 17 else "Good evening"
     return render_template("overview.html", stats=stats, exceptions=exceptions, activity=activity, board=board,
-                           week=week, scale=scale, board_cols=board_cols, clinics=clinics)
+                           week=week, scale=scale, board_cols=board_cols, clinics=clinics, todo=todo,
+                           greet=greet, open_exc=open_exc)
+
+
+def do_next(con, stats, board):
+    """One list of what needs doing across the whole hospital, most urgent first. Each item links to the fix."""
+    t = date.today().isoformat()
+    items = []
+
+    def add(level, icon, title, sub, label, link):
+        items.append({"level": level, "icon": icon, "title": title, "sub": sub, "label": label, "link": link})
+
+    n = con.execute("SELECT COUNT(*) c FROM exceptions WHERE status='open'").fetchone()["c"]
+    if n:
+        add(0, "alert", f"{n} {'decision' if n == 1 else 'decisions'} waiting for a person", "Agents stopped and asked for sign-off",
+            "Review", url_for("exceptions"))
+    nurse = con.execute("SELECT COUNT(DISTINCT patient_id) c FROM messages WHERE direction='in' AND status='with nurse'").fetchone()["c"]
+    if nurse:
+        add(0, "message", f"{nurse} {'patient needs' if nurse == 1 else 'patients need'} a nurse call back", "They asked about symptoms or medicines",
+            "Open", url_for("messages", f="nurse"))
+    if stats["waiting"]:
+        add(1, "bed", f"{stats['waiting']} {'patient' if stats['waiting'] == 1 else 'patients'} waiting for a bed",
+            f"{stats['free']} free now, {stats['cleaning']} being cleaned", "Place them", url_for("beds") + "#waiting")
+    waiting = waiting_now(con)
+    if waiting and waiting[0]["wait"] >= 20:
+        w = waiting[0]
+        add(1, "clock", f"{w['name']} has waited {w['wait']} min", f"{len(waiting)} in the waiting room · {w['prov']}",
+            "Waiting room", url_for("schedule") + "#waitroom")
+    if stats["discharges_today"]:
+        add(2, "logout", f"{stats['discharges_today']} {'patient is' if stats['discharges_today'] == 1 else 'patients are'} due out today",
+            "Discharge to free beds and close bills", "See who", url_for("beds", f="due"))
+    st = roster_state(con)
+    if not st["has_roster"]:
+        add(1, "users", "No nurse roster for this week yet", "The staffing agent can build it from occupancy and leave",
+            "Build roster", url_for("staffing"))
+    elif st["gaps"]:
+        g = st["gaps"][0]
+        add(1 if g["day"] <= (date.today() + timedelta(days=1)).isoformat() else 2, "users",
+            f"{st['totals']['gaps']} nurse {'shift' if st['totals']['gaps'] == 1 else 'shifts'} uncovered this week",
+            f"First: {g['wname']} {g['kind']}, {datetime.fromisoformat(g['day']):%a %d %b}", "Find cover", url_for("staffing") + "#gaps")
+    need = con.execute("SELECT COUNT(DISTINCT patient_id) c FROM messages WHERE direction='in' AND status IN ('new','with front desk')").fetchone()["c"]
+    if need:
+        add(2, "message", f"{need} {'message needs' if need == 1 else 'messages need'} a reply", "No safe automatic answer",
+            "Reply", url_for("messages", f="needs"))
+    stock = stock_state(con)
+    if stock["totals"]["low"] or stock["totals"]["soon"]:
+        first = stock["items"][0]
+        add(1 if stock["totals"]["low"] else 2, "package",
+            f"{stock['totals']['low']} {'supply' if stock['totals']['low'] == 1 else 'supplies'} below reorder point" if stock["totals"]["low"]
+            else f"{stock['totals']['soon']} supplies run out within 10 days",
+            f"{first['item']}: {first['days'] if first['days'] is not None else 0} days left", "Order", url_for("supplies", f="need" if stock["totals"]["low"] else "soon"))
+    if stats["pending_po"]:
+        add(1, "receipt", f"{stats['pending_po']} {'order needs' if stats['pending_po'] == 1 else 'orders need'} sign-off",
+            "Controlled drugs or over the limit", "Approve", url_for("supplies") + "#orders")
+    missed = con.execute("SELECT COUNT(*) c FROM appointments WHERE date(start)=? AND status='booked' AND start < ?",
+                         (t, iso(now() - timedelta(minutes=90)))).fetchone()["c"]
+    if missed:
+        add(3, "calendar", f"{missed} {'visit' if missed == 1 else 'visits'} today never checked in", "More than 90 minutes past their time",
+            "Tidy up", url_for("schedule", f="missed"))
+    items.sort(key=lambda i: i["level"])
+    return items
 
 
 @app.route("/schedule")

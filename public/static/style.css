@@ -1074,3 +1074,86 @@ body.noscroll { overflow: hidden; }
   .vpanel { right: 8px; left: 8px; width: auto; bottom: calc(84px + env(safe-area-inset-bottom)); max-height: calc(100vh - 160px); }
 }
 body.noscroll .vfab, body.noscroll .vpanel { display: none; }
+
+/* ---------- overview: greeting, do next, board, wards */
+.ov-hello { margin: 0 0 4px; font-size: 14px; color: var(--accent); }
+a.stat { display: block; color: inherit; transition: background-color .15s ease, border-color .15s ease; }
+a.stat:hover { border-color: var(--line-strong); background: var(--raised); }
+a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.todo { list-style: none; margin: 0; padding: 0 8px 8px; }
+.todo li + li { border-top: 1px solid var(--line); }
+.todo-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px;
+  color: inherit; transition: background-color .15s ease; }
+.todo-row:hover { background: var(--raised); }
+.todo-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.todo-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--raised); color: var(--text-2); }
+.todo-ic .icon { width: 18px; height: 18px; }
+.lv0 .todo-ic { background: rgba(240, 90, 80, 0.12); color: var(--neg); }
+.lv1 .todo-ic { background: var(--warn-wash); color: var(--warn); }
+.todo-txt { display: grid; gap: 2px; min-width: 0; }
+.todo-t { font-size: 14px; }
+.todo-s { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.todo-row .btn { pointer-events: none; }
+
+.kb-tabs { display: none; }
+.tick2 { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); margin-bottom: 8px; }
+.tick2:hover { background: var(--raised); }
+.tk-body { flex: 1; min-width: 0; display: grid; gap: 2px; color: inherit; }
+.tk-body .nm { font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.tk-body .meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tick2 form { flex: none; }
+.tk-room { font-size: 12px; flex: none; }
+
+.wards-s { list-style: none; margin: 0; padding: 0 8px 8px; }
+.wards-s li + li { border-top: 1px solid var(--line); }
+.ws-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 1.6fr) auto; gap: 16px; align-items: center; padding: 12px; border-radius: 10px; color: inherit; }
+.ws-row:hover { background: var(--raised); }
+.ws-name { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-dots { display: flex; flex-wrap: wrap; gap: 3px; }
+.ws-dots i { width: 12px; height: 12px; border-radius: 3px; background: #55555a; }
+.ws-dots i.due { background: var(--accent); }
+.ws-dots i.available { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ws-dots i.cleaning { background: var(--warn); }
+.ws-dots i.blocked { background: var(--raised); }
+.ws-n { font-size: 12px; white-space: nowrap; }
+.ws-n b { font-weight: 500; font-size: 14px; color: var(--text); }
+.q-link { display: block; color: inherit; margin: -4px -8px; padding: 4px 8px; border-radius: 8px; }
+.q-link:hover { background: var(--raised); }
+.ov-voice p { margin: 0 0 10px; font-size: 13px; }
+
+@media (max-width: 1280px) {
+  .rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+  .rail .card + .card { margin-top: 0; }
+}
+@media (max-width: 760px) {
+  .ov-head { gap: 12px; }
+  .ov-actions { width: 100%; }
+  .ov-actions .btn { flex: 1; justify-content: center; }
+  .ov-stats .stat .figure { margin: 8px 0 6px; }
+  .ov-stats .stat .note { font-size: 12px; }
+  .todo { padding: 0 4px 4px; }
+  .todo-row { grid-template-columns: 32px minmax(0, 1fr); padding: 10px 8px; }
+  .todo-ic { width: 32px; height: 32px; }
+  .todo-row .btn { grid-column: 2; justify-self: start; height: 30px; }
+  .todo-s { white-space: normal; }
+  .kb-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0 12px; padding: 4px; border-radius: 10px; background: var(--deep); border: 1px solid var(--line); }
+  .kb-tabs button { height: 36px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 13px var(--sans); cursor: pointer; }
+  .kb-tabs button.on { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .kb2 .col { display: none; background: transparent; border: 0; padding: 0; }
+  .kb2 .col.on { display: block; }
+  .kb2 .col-head { display: none; }
+  .tick2 { min-height: 56px; }
+  .tick2 .btn { height: 36px; }
+  .ws-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px 8px; }
+  .ws-dots { grid-column: 1 / -1; grid-row: 2; }
+  .ws-dots i { width: 14px; height: 14px; }
+  .rail { grid-template-columns: 1fr; }
+}
+.ws-row { grid-template-columns: 200px minmax(0, 1fr) 170px; }
+.ws-n { text-align: right; }
+@media (max-width: 760px) {
+  .ws-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .wards-s + * { margin-top: 0; }
+  .card-head .legend { display: none; }
+}

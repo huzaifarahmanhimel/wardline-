@@ -68,6 +68,15 @@
     </div>
   </main>
 </div>
+<script>
+  // ?f=due opens a page with that filter already on
+  addEventListener('load', () => {
+    const f = new URLSearchParams(location.search).get('f');
+    if (!f) return;
+    const b = document.querySelector(`.bed-filters [data-filter="${CSS.escape(f)}"], .bed-filters [data-status="${CSS.escape(f)}"], [data-status="${CSS.escape(f)}"]`);
+    if (b) { b.click(); b.scrollIntoView({block: 'nearest'}); }
+  });
+</script>
 {% if session.get('user') %}
 <button type="button" class="vfab" id="vfab" aria-label="Ask by voice. Hold to talk" title="Hold to talk, or tap">{{ ui.icon('mic') }}</button>
 <section class="vpanel" id="vpanel" hidden aria-label="Voice assistant">
