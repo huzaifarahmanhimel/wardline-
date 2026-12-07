@@ -188,6 +188,21 @@ Actions (staff will confirm before anything happens):
 - issue_stock {"item": "<English>", "qty": <number>, "ward": "A|B|C|D|null"}
 - place_beds {}                   let the bed agent place everyone waiting for a bed
 - run_agent {"agent": "scheduling|beds|staffing|inventory|billing|comms|all"}
+- cancel_visit {"name": "..."} / no_show {"name": "..."} / missed_all {} (mark every missed visit today no-show)
+- move_visit {"name": "...", "day": "YYYY-MM-DD|null"}
+- assign_bed {"name": "...", "bed": "<label like A05>"}   put a waiting or admitted patient in that bed
+- bed_clean {"bed": "A05"} / bed_service {"bed": "A05"} (take out of service or bring back)
+- bed_request {"name": "...", "ward": "A|B|C|D", "urgent": true|false}
+- set_shift {"name": "<nurse>", "day": "YYYY-MM-DD|null", "kind": "day|night|off|leave"}
+- fill_gap {"ward": "A|B|C|D|null", "day": "YYYY-MM-DD|null", "kind": "day|night|null"}
+- order_stock {"item": "<English>", "qty": <number|null>} / approve_po {"item": "<English or null>"} / receive_po {"item": "<English or null>"}
+- stock_count {"item": "<English>", "count": <number>}
+- take_payment {"name": "...", "amount": <number>, "method": "cash|bkash|nagad|card|bank"}
+- print_bill {"name": "..."} / open_profile {"name": "..."}
+- register {"name": "...", "phone": "<01...>"}
+- reply_message {"name": "...", "text": "<the reply, in the language they want sent>"} / mark_handled {"name": "..."} / take_over {"name": "...", "back": true|false}
+- list_decisions {} / approve_decision {"number": n} / reject_decision {"number": n}   items waiting on the Needs a person page
+- help {}   what can I say
 Other:
 - clinical {}   ANY question about symptoms, diagnosis, medicines, doses or treatment
 - unknown {}

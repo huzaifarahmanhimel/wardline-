@@ -199,7 +199,7 @@
   const send = async (payload, typed, spoken) => {
     if (busy) return;
     const text = payload instanceof FormData ? null : payload.text;
-    if (pending && text && (YES.test(text) || NO.test(text))) { add(`<div class="vq">${esc(text)}</div>`); return confirm(YES.test(text)); }
+    if (pending && text && (YES.test(text) || NO.test(text))) { add(`<div class="vq">${esc(text)}</div>`); return confirm(YES.test(text), false); }
     busy = true;
     const fd = payload instanceof FormData ? payload : new FormData();
     if (text) fd.append('text', text);
@@ -214,7 +214,7 @@
     busy = false; showStatus(false);
     if (d.error) { add(`<div class="va err">${esc(d.error)}</div>`); return; }
     if (!shown) add(`<div class="vq">${esc(d.heard)}</div>`);
-    if (d.heard && pending && (YES.test(d.heard) || NO.test(d.heard))) return confirm(YES.test(d.heard));
+    if (d.heard && pending && (YES.test(d.heard) || NO.test(d.heard))) return confirm(YES.test(d.heard), false);
     ctx = d.ctx || ctx;
     render(d);
   };
@@ -227,28 +227,34 @@
       <div class="va-meta"><span>${d.confirm ? 'Needs your yes' : (d.source === 'ai' ? 'Understood by AI' : 'Understood instantly')} · from the database</span>
         <button type="button" class="va-say" aria-label="Say again">${SPEAKER}</button></div>
       <p>${esc(d.text)}</p>${chips || asks ? `<div class="vchips">${chips}${asks}</div>` : ''}${detail}
-      ${d.confirm ? '<div class="va-confirm"><button type="button" class="btn small go" data-yes="1">Yes, do it</button><button type="button" class="btn small quiet" data-yes="0">No</button></div>' : ''}
+      ${d.confirm ? `<div class="va-confirm">${d.confirm.tap ? '<span class="va-tap">Tap to confirm</span>' : ''}<button type="button" class="btn small go" data-yes="1">Yes, do it</button><button type="button" class="btn small quiet" data-yes="0">No</button></div>` : ''}
       ${d.link && !d.go && !d.do ? `<a class="btn small" href="${esc(d.link)}">Open the page</a>` : ''}</div>`);
     box.querySelector('.va-say').addEventListener('click', () => say(d.text, d.lang));
-    pending = d.confirm || null;
-    box.querySelectorAll('[data-yes]').forEach(b => b.addEventListener('click', () => confirm(b.dataset.yes === '1')));
+    pending = d.confirm ? {...d.confirm, lang: d.lang} : null;
+    box.querySelectorAll('[data-yes]').forEach(b => b.addEventListener('click', () => confirm(b.dataset.yes === '1', true)));
     if (d.do) applyFilter(d.do);
     const leaving = (d.go && d.link) || (d.do && location.pathname !== d.do.path);
-    say(d.text, d.lang, leaving ? null : listenAgain);
+    say(d.text, d.lang, leaving || (d.confirm && d.confirm.tap) ? null : listenAgain);
     if (d.go && d.link) setTimeout(() => { location.href = d.link; }, 900);
   };
 
-  const confirm = async yes => {
+  const confirm = async (yes, tapped) => {
     if (!pending) return;
+    if (yes && pending.tap && !tapped) {   // money and approvals: a spoken yes is not enough
+      const bn = pending.lang === 'bn';
+      const m = bn ? 'এটার জন্য স্ক্রিনে Yes ট্যাপ করুন।' : 'For this one, please tap Yes on the screen.';
+      add(`<div class="va" lang="${bn ? 'bn' : 'en'}"><p>${esc(m)}</p></div>`); say(m, bn ? 'bn' : 'en'); return;
+    }
     const p = pending; pending = null;
     body.querySelectorAll('.va-confirm').forEach(x => x.remove());
     busy = true; showStatus(true, yes ? 'Doing it…' : 'Cancelling…', false);
     let d;
-    try { d = await (await fetch('/voice/confirm', {method: 'POST', body: new URLSearchParams({id: p.id, yes: yes ? '1' : '0'})})).json(); }
+    try { d = await (await fetch('/voice/confirm', {method: 'POST', body: new URLSearchParams({id: p.id, yes: yes ? '1' : '0', via: tapped ? 'tap' : 'voice'})})).json(); }
     catch (e) { d = {text: 'Could not reach the server. Nothing was changed.', lang: 'en'}; }
     busy = false; showStatus(false);
     const box = add(`<div class="va ${d.done ? 'ok' : ''}" lang="${d.lang === 'bn' ? 'bn' : 'en'}"><p>${esc(d.text)}</p>${d.reload ? '<button type="button" class="btn small" data-reload>Refresh this page</button>' : ''}</div>`);
     const r = box && box.querySelector('[data-reload]'); if (r) r.addEventListener('click', () => location.reload());
+    if (d.link && d.done) box.insertAdjacentHTML('beforeend', `<a class="btn small" href="${esc(d.link)}">Open</a>`);
     say(d.text, d.lang, listenAgain);
   };
 

@@ -82,14 +82,30 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
   answer shows as text. Clinical questions are always refused.
 - Follow-ups remember the last question: "C ward e koyta bed khali?" then "ar B te?".
 - Page filters: "free bed gulo dekhao", "low stock dekhao", "late patient der dekhao".
-- Actions always wait for a spoken or tapped yes: check in, mark seen, discharge, book, issue stock, place waiting patients.
-- Every voice question and action is written to the audit log.
+- Almost every button on the site works by voice (`voice_actions.py`). Say "what can you do?" for the list.
+
+| Area | Say, for example |
+|---|---|
+| Appointments | "Fahim er appointment cancel koro", "mark Fahim no-show", "move Fahim's appointment to Sunday", "mark all missed visits no-show" |
+| Beds | "Rahima ke A05 e dao", "B03 porishkar hoyeche", "take C02 out of service", "Rahima er jonno C ward e bed lagbe" |
+| Staffing | "put Imran on night shift tomorrow", "Nasrin ke kal chuti dao", "fill the night shift gap in ward B" |
+| Supplies | "order 20 boxes of gloves", "approve the morphine order", "gloves delivery eseche", "we counted 30 boxes of gloves" |
+| Billing | "Sadia Roy 2000 taka bkash e dise", "print Sadia Roy's bill" |
+| Patients | "open Fahim's profile", "register new patient Karim Uddin 01711223344" |
+| Messages | "reply to Fahim that your report is ready", "mark Fahim handled", "take over Fahim's chat" |
+| Needs a person | "ki ki decision baki?", "approve number 2", "reject number 1" |
+
+- Nothing changes until you say or tap yes. Taking money and approving decisions or orders need a
+  tap on Yes; a spoken yes is refused, on the screen and again on the server.
+- A reply to a patient is read back word for word before it is sent.
+- Every voice question and action is written to the audit log with "by voice".
 
 ## Files
 
 - `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write
 - `agents.py` the six agents plus discharge and exception handling
 - `ai.py` the optional Groq layer and its prompts
+- `voice.py` and `voice_actions.py` the voice assistant: understanding, answers, and every action it can propose and run
 - `app.py` Flask routes, including the daily cron route
 - `vercel.json` Vercel settings and the daily agent run
 - `public/static/style.css` the stylesheet (served by Vercel's CDN)

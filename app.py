@@ -1480,6 +1480,21 @@ def close_thread(con, who, pid):
     return len(ids)
 
 
+def send_staff_reply(con, who, pid, body):
+    """Store a staff reply, deliver it on Telegram if that's where the patient chats, close their open questions."""
+    p = con.execute("SELECT name FROM patients WHERE id=?", (pid,)).fetchone()
+    chats = con.execute("SELECT * FROM chat_sessions WHERE patient_id=? ORDER BY updated_at DESC", (pid,)).fetchall()
+    ch = chats[0]["channel"] if chats else "sms"
+    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at, channel) VALUES (?,?,?,?,?,?,?,?)",
+             (pid, "out", "staff reply", body, "sent", iso(now()), iso(now()), ch))
+    for c in chats:
+        if c["channel"] == "telegram" and tg_token():
+            tg_send(c["ext_id"], {"text": body})
+    n = close_thread(con, who, pid)
+    db.log(con, who, "replied", "messages", pid, f"To {p['name']}: {body[:80]}")
+    return n
+
+
 @app.post("/messages/<int:pid>/reply")
 def message_reply(pid):
     body = (request.form.get("body") or "").strip()
@@ -1490,15 +1505,7 @@ def message_reply(pid):
         flash("Write a reply first")
         return redirect(url_for("messages", p=pid))
     who = actor()
-    chats = con.execute("SELECT * FROM chat_sessions WHERE patient_id=? ORDER BY updated_at DESC", (pid,)).fetchall()
-    ch = chats[0]["channel"] if chats else "sms"
-    db.write(con, who, "INSERT INTO messages (patient_id, direction, kind, body, status, send_at, created_at, channel) VALUES (?,?,?,?,?,?,?,?)",
-             (pid, "out", "staff reply", body, "sent", iso(now()), iso(now()), ch))
-    for c in chats:
-        if c["channel"] == "telegram" and tg_token():
-            tg_send(c["ext_id"], {"text": body})
-    n = close_thread(con, who, pid)
-    db.log(con, who, "replied", "messages", pid, f"To {p['name']}: {body[:80]}")
+    n = send_staff_reply(con, who, pid, body)
     con.commit()
     con.close()
     flash(f"Reply sent to {p['name']}" + (f". {n} open {'question' if n == 1 else 'questions'} closed" if n else ""))
@@ -1673,7 +1680,7 @@ def voice_ask():
     if out.get("confirm"):
         token = os.urandom(6).hex()
         session["voice_pending"] = {"id": token, **out["confirm"], "lang": out["lang"]}
-        out["confirm"] = {"id": token, "text": out["confirm"]["text"]}
+        out["confirm"] = {"id": token, "text": out["confirm"]["text"], "tap": bool(out["confirm"].get("tap"))}
     out["ctx"] = {"command": cmd["command"], "args": cmd.get("args") or {}, "lang": out.get("lang")}
     db.log(con, actor(), "voice", "voice", None, f'"{text[:90]}" → {out["command"]}')
     con.commit()
@@ -1845,13 +1852,17 @@ def voice_confirm():
     yes = request.form.get("yes") == "1"
     if not pend or pend.get("id") != request.form.get("id"):
         return jsonify(text="That request has expired. Please ask again.", lang="en")
-    session.pop("voice_pending", None)
     B = pend.get("lang") == "bn"
+    if yes and pend.get("tap") and request.form.get("via") != "tap":   # money and approvals: a spoken yes is not enough
+        return jsonify(text="এটার জন্য স্ক্রিনে Yes ট্যাপ করতে হবে।" if B else "This one needs a tap on Yes.", lang=pend.get("lang"), needs_tap=True)
+    session.pop("voice_pending", None)
     if not yes:
         return jsonify(text="ঠিক আছে, কিছু করা হয়নি।" if B else "Okay, nothing was changed.", lang=pend.get("lang"), done=False)
     con = db.connect()
-    H = {"url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS,
-         "book_slot": lambda c, who, pid, sid, note: book_exact_slot(c, who, pid, sid, note)}
+    H = {"url_for": url_for, "run_agent": run_agent, "AGENTS": AGENTS, "money": money, "resolve": resolve, "bill_detail": bill_detail,
+         "book_slot": lambda c, who, pid, sid, note: book_exact_slot(c, who, pid, sid, note),
+         "move_appointment": lambda c, who, aid, sid: move_appointment(c, who, aid, sid), "settle_gaps": settle_gaps,
+         "close_thread": close_thread, "send_reply": send_staff_reply}
     try:
         ok, en, bn_, link = voice.execute(con, pend["action"], pend["params"], actor(), H)
         db.log(con, actor(), "voice action", "voice", None, f"{pend['action']}: {en[:90]}")

@@ -82,7 +82,7 @@ FILLER = r"\b(ke|k|er|ta|take|please|plz|koro|kore|dao|din|the|a|patient|now|ekh
 
 
 def name_from(text, words):
-    t = re.sub(words, " ", text, flags=re.I)
+    t = re.sub(r"\b(?:" + words + r")\b", " ", text, flags=re.I)
     t = re.sub(FILLER, " ", t, flags=re.I)
     t = re.sub(r"[^A-Za-z\s]", " ", t)
     return " ".join(w for w in t.split() if len(w) > 1).title()
@@ -131,9 +131,93 @@ def rule_parse(text, is_clinical, prev=None, page=None):
     return r
 
 
+def _num(t):
+    m = re.search(r"(\d[\d,]*)", t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")))
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def more_actions(t, text, out):
+    """Keyword rules for the rest of the site's buttons (used when the AI is off or slow)."""
+    from voice_actions import bed_label
+    from bot import parse_day
+    T = t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+    if re.search(r"(ki ki bolte pari|ki parbe|ki ki parbe|what can (you|i) (do|say)|help me use|কী কী পারো|কী বলতে পারি|কি কি পারো)", t):
+        return out("help")
+    if re.search(r"(decision|সিদ্ধান্ত|needs a person|approval baki|অনুমোদন বাকি|exceptions?)", t) and not re.search(r"(approve|reject|অনুমোদন দাও|বাতিল)", t):
+        return out("list_decisions")
+    m = re.search(r"(approve|reject|অনুমোদন দাও|বাতিল করো)\s*(?:number|no\.?|নম্বর)?\s*(\d+)|(\d+)\s*(?:number|no|নম্বর)\s*(approve|reject|অনুমোদন দাও|বাতিল করো)", T)
+    if m:
+        verb = (m.group(1) or m.group(4) or "")
+        return out("approve_decision" if verb in ("approve", "অনুমোদন দাও") else "reject_decision", number=int(m.group(2) or m.group(3)))
+    if re.search(r"(sob|all|সব).*(no.?show)|(no.?show).*(sob|all|সব)", t):
+        return out("missed_all")
+    if re.search(r"(no.?show|ashe ?nai|আসেনি|আসে নাই)", t):
+        return out("no_show", name=name_from(text, r"(no.?show|ashe ?nai|আসেনি|আসে নাই|mark|as|koro)"))
+    if re.search(r"(appointment|visit|serial|সিরিয়াল|অ্যাপয়েন্ট).*(cancel|batil|বাতিল)|(cancel|batil|বাতিল).*(appointment|visit|serial|সিরিয়াল)", t):
+        return out("cancel_visit", name=name_from(text, r"(appointment|visit|serial|cancel|batil|the|of)"))
+    if re.search(r"(move|sorao|সরাও|reschedul|pichiye|পিছিয়ে|change the time).*(appointment|visit|serial)|(appointment|visit|serial).*(move|sorao|সরাও|pichiye|পিছিয়ে)", t):
+        d = parse_day(t)
+        return out("move_visit", name=name_from(text, r"(move|sorao|reschedule|appointment|visit|serial|the|of|to|tomorrow|today|kal|aj|porshu|monday|tuesday|wednesday|thursday|saturday|sunday)"),
+                   day=d.isoformat() if d else None)
+    bed = bed_label(text)
+    if bed and re.search(r"(clean|porishkar|পরিষ্কার|ready|তৈরি)", t):
+        return out("bed_clean", bed=bed)
+    if bed and re.search(r"(out of service|bondho|বন্ধ|block|chalu|চালু|back in service|kholo|খোলো)", t):
+        return out("bed_service", bed=bed)
+    if bed and re.search(r"(dao|দাও|assign|admit|bosao|বসাও|vorti|ভর্তি|move|sorao|সরাও|put|in bed)", t):
+        return out("assign_bed", bed=bed, name=name_from(re.sub(r"\b[a-dA-D]\s*-?\s*\d{1,2}\b", " ", text), r"(dao|assign|admit|bosao|vorti|move|sorao|put|in|bed|e|te)"))
+    if re.search(r"(bed lagbe|বেড লাগবে|bed chai|bed request|needs a bed)", t):
+        from voice import find_ward
+        return out("bed_request", name=name_from(text, r"(bed lagbe|bed chai|bed request|needs a bed|jonno|ward|urgent|joruri|[abcd] ward|in ward [abcd])"),
+                   ward=find_ward(t) or (re.search(r"\bward\s*([abcd])\b", t).group(1).upper() if re.search(r"\bward\s*([abcd])\b", t) else None),
+                   urgent=bool(re.search(r"(urgent|joruri|জরুরি)", t)))
+    if re.search(r"(shift|duty|ডিউটি|শিফট|night e dao|day te dao|রাতে দাও|দিনে দাও)", t) or (re.search(r"(nurse|নার্স)", t) and re.search(r"(chuti|ছুটি|leave|off)", t)):
+        if re.search(r"(gap|ফাঁকা|khali shift|খালি শিফট|cover|puron|পূরণ|fill)", t):
+            from voice import find_ward
+            d = parse_day(t)
+            return out("fill_gap", ward=find_ward(t), day=d.isoformat() if d else None,
+                       kind="night" if re.search(r"(night|rat|রাত)", t) else ("day" if re.search(r"(\bday\b|din|দিন)", t) else None))
+        d = parse_day(t)
+        kind = "night" if re.search(r"(night|rat|রাত)", t) else "leave" if re.search(r"(chuti|ছুটি|leave)", t) else "off" if re.search(r"\boff\b|অফ", t) else "day" if re.search(r"(\bday\b|din|দিন)", t) else None
+        return out("set_shift", name=name_from(text, r"(put|give|shift|duty|night|day|rat|din|chuti|leave|off|nurse|tomorrow|today|kal|aj|porshu|monday|tuesday|wednesday|thursday|saturday|sunday|on|e|te)"),
+                   kind=kind, day=d.isoformat() if d else None)
+    if re.search(r"(delivery|ডেলিভারি|maal|মাল).*(eseche|এসেছে|receive|পেয়েছি|arrived|came)|(receive|রিসিভ)", t):
+        return out("receive_po", item=re.sub(r"(delivery|eseche|receive|arrived|came|the|order|er)", " ", t))
+    if re.search(r"(approve|অনুমোদন).*(order|অর্ডার|po)|(order|অর্ডার|po).*(approve|অনুমোদন)", t):
+        return out("approve_po", item=re.sub(r"(approve|order|the|po|koro|দাও)", " ", t))
+    if re.search(r"\b(order|kino|anao)\b|অর্ডার|আনাও", t):
+        return out("order_stock", item=re.sub(r"(order|kino|anao|koro|dao|\d+|box|boxes|pack|pcs)", " ", T), qty=_num(t))
+    if re.search(r"(count|gune|গুনে|gona|গোনা|shelf|তাকে)", t) and _num(t) is not None:
+        return out("stock_count", item=re.sub(r"(count|counted|gune|gona|shelf|e|ache|we|there|are|\d+|box|boxes)", " ", T), count=_num(t))
+    if re.search(r"(taka|টাকা|paid|payment|joma|জমা|bkash|বিকাশ|nagad|নগদ|\bcash\b|ক্যাশ)", t) and _num(t):
+        method = "bkash" if re.search(r"(bkash|বিকাশ)", t) else "nagad" if re.search(r"(nagad|নগদ)", t) else "card" if re.search(r"\bcard\b|কার্ড", t) else "cash"
+        return out("take_payment", name=name_from(re.sub(r"\d[\d,]*", " ", text), r"(taka|paid|payment|joma|dise|diyeche|bkash|nagad|cash|card|by|e|of|tk)"),
+                   amount=_num(t), method=method)
+    if re.search(r"(print|প্রিন্ট)", t) and re.search(r"(bill|বিল|receipt)", t):
+        return out("print_bill", name=name_from(text, r"(print|bill|receipt|the|of|er)"))
+    if re.search(r"(profile|প্রোফাইল)", t):
+        return out("open_profile", name=name_from(text, r"(profile|open|kholo|dekhao|the|of|er)"))
+    if re.search(r"(register|রেজিস্টার|notun rogi|নতুন রোগী|new patient)", t):
+        ph = re.search(r"(01\d[\d\s-]{8,12})", T)
+        return out("register", name=name_from(re.sub(r"[\d\s-]{6,}", " ", text), r"(register|notun|rogi|new|patient|koro|number|phone|mobile|nombor)"),
+                   phone=ph.group(1) if ph else None)
+    m = re.search(r"(?:reply to|tell|message|উত্তর দাও|reply dao|ke bolo|ke janao)\s*(.+?)\s*(?:that|je|যে|:)\s*(.+)", text, re.I)
+    if m:
+        return out("reply_message", name=m.group(1), text=m.group(2))
+    if re.search(r"(handled|হ্যান্ডেল)", t):
+        return out("mark_handled", name=name_from(text, r"(handled|mark|koro|as)"))
+    if re.search(r"(take over|ami dekhchi|আমি দেখছি|bot bondho|বট বন্ধ|hand back|bot chalu|বট চালু)", t):
+        return out("take_over", name=name_from(text, r"(take over|ami dekhchi|bot bondho|hand back|bot chalu|chat|er|the|of|to the bot)"),
+                   back=bool(re.search(r"(hand back|bot chalu|বট চালু)", t)))
+    return None
+
+
 def _rule_parse(text, is_clinical, page, lang):
     t = " " + text.lower().strip() + " "
     out = lambda c, **a: {"command": c, "args": a, "lang": lang}
+    more = more_actions(t, text, out)
+    if more:
+        return more
     # actions
     for cmd, pat in ACTION_WORDS:
         if re.search(pat, t):
@@ -439,6 +523,9 @@ def answer(con, cmd, H):
 
     if c in ACTIONS:
         return ACTIONS[c](con, a, r, B, H)
+    import voice_actions
+    if c in voice_actions.PROPOSE:
+        return voice_actions.PROPOSE[c](con, a, r, B, H)
 
     r["command"] = "unknown"
     r["text"] = ("বুঝতে পারিনি। জিজ্ঞেস করতে পারেন: সি ওয়ার্ডে কয়টা বেড খালি? ওয়েটিং রুমে কয়জন? গ্লাভস কয়দিন চলবে?" if B else
@@ -581,6 +668,9 @@ ACTIONS = {"check_in": _check_in, "mark_seen": lambda con, a, r, B, H: _check_in
 def execute(con, action, p, who, H):
     """Run an action the staff member said yes to. Returns (ok, English text, Bangla text, link)."""
     import db
+    import voice_actions
+    if action not in ("check_in", "mark_seen", "discharge", "place_beds", "issue_stock", "book"):
+        return voice_actions.run(con, action, p, who, H)
     if action in ("check_in", "mark_seen"):
         a = con.execute("SELECT ap.*, pt.name FROM appointments ap JOIN patients pt ON pt.id=ap.patient_id WHERE ap.id=?", (p["aid"],)).fetchone()
         want = "checked in" if action == "mark_seen" else "booked"
