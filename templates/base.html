@@ -33,6 +33,7 @@
     <div class="nav-label">Oversight</div>
     <nav class="nav">
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
+      <a href="{{ url_for('impact') }}" class="{{ 'on' if here == 'impact' }}">{{ ui.icon('sparkle') }}<span class="lbl">Impact</span></a>
       <a href="{{ url_for('audit') }}" class="{{ 'on' if here == 'audit' }}">{{ ui.icon('file') }}<span class="lbl">Audit log</span></a>
     </nav>
     </div>

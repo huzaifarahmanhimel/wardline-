@@ -144,6 +144,8 @@ def more_actions(t, text, out):
     from voice_actions import bed_label
     from bot import parse_day
     T = t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+    if re.search(r"(koto (shomoy|somoy|time|taka) (bachlo|bachalo|bacha|save)|time saved|how much (time|money).*(save|saved)|\bimpact\b|\broi\b|কত সময় বাঁচ|কত টাকা বাঁচ)", t):
+        return out("impact", month=bool(re.search(r"(month|mash|মাস|30)", t)))
     if re.search(r"(ki ki bolte pari|ki parbe|ki ki parbe|what can (you|i) (do|say)|help me use|কী কী পারো|কী বলতে পারি|কি কি পারো)", t):
         return out("help")
     if re.search(r"(decision|সিদ্ধান্ত|needs a person|approval baki|অনুমোদন বাকি|exceptions?)", t) and not re.search(r"(approve|reject|অনুমোদন দাও|বাতিল)", t):

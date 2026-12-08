@@ -31,7 +31,7 @@ def _ensure_db_and_login():
     if not db.DB_PATH.exists():
         db.init()
     # Demo sign-in: every page needs a name first. The daily cron and static files don't.
-    if request.endpoint in ("login", "static", "cron_run_agents", "telegram_hook") or session.get("user"):
+    if request.endpoint in ("login", "static", "cron_run_agents", "cron_serial", "telegram_hook") or session.get("user"):
         return None
     return redirect(url_for("login", next=request.path))
 
@@ -274,6 +274,10 @@ def overview():
                         "next": nxt["start"] if nxt else None, "next_slot": nxt["id"] if nxt else None, "slots": slots_today,
                         "bar": [round(seen / total * 100, 1), round(waiting / total * 100, 1), round(booked / total * 100, 1)]})
 
+    import serial
+    sb = serial.board(con)
+    for c in clinics:
+        c["line"] = sb.get(c["p"]["id"], {})
     exceptions = con.execute("SELECT * FROM exceptions WHERE status='open' ORDER BY created_at DESC LIMIT 5").fetchall()
     activity = con.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8").fetchall()
     board = bed_board(con)
@@ -398,6 +402,8 @@ def schedule():
               "missed": sum(bool(a.get("missed")) for a in every),
               "open": sum(1 for rows in timeline.values() for r in rows if not r.get("a") and not r["past"])}
     patients = con.execute("SELECT id, name, mrn, phone FROM patients ORDER BY name").fetchall()
+    import serial
+    lines = serial.board(con) if is_today else {}
     strip = []
     for i in range(-3, 4):
         x = d + timedelta(days=i)
@@ -406,7 +412,7 @@ def schedule():
     con.close()
     return render_template("schedule.html", day=d, today=date.today(), is_today=is_today, strip=strip, providers=providers,
                            timeline=timeline, waiting=waiting, totals=totals, later_free=later_free,
-                           patients=[dict(p) for p in patients],
+                           patients=[dict(p) for p in patients], lines=lines,
                            prev=(d - timedelta(days=1)).isoformat(), nxt=(d + timedelta(days=1)).isoformat())
 
 
@@ -533,6 +539,66 @@ def appointment_action(aid, action):
         flash(f"{p['name']}: {status}" + (". Bill created automatically" if action == "complete" else ". Slot is open again" if action == "cancel" else ""))
     con.close()
     return back("schedule")
+
+
+def serial_sweep():
+    """Send any serial updates that became due. Runs after every change on the site, so no background job is needed."""
+    import serial
+    if not tg_token():
+        return 0
+    con = db.connect()
+    try:
+        n = serial.sweep(con, lambda chat, text: tg_send(chat, {"text": text}))
+        con.commit()
+        return n
+    except Exception:
+        app.logger.exception("serial sweep")
+        con.rollback()
+        return 0
+    finally:
+        con.close()
+
+
+@app.after_request
+def _serial_after(resp):
+    if request.method == "POST" and request.endpoint not in (None, "static", "login") and resp.status_code < 400:
+        serial_sweep()
+    return resp
+
+
+@app.route("/impact", methods=["GET", "POST"])
+def impact():
+    """Agent impact: the work the agents did, turned into staff hours and money with the hospital's own estimates."""
+    import roi
+    con = db.connect()
+    if request.method == "POST":
+        def num(v, lo, hi, d):
+            try:
+                return min(hi, max(lo, float(v)))
+            except (TypeError, ValueError):
+                return d
+        cur = roi.settings(con)
+        mins = {k: num(request.form.get("m_" + k), 0, 600, cur["minutes"][k]) for k, *_ in roi.TASKS}
+        rate = num(request.form.get("rate"), 0, 100000, cur["rate"])
+        roi.save(con, actor(), mins, rate)
+        con.commit()
+        con.close()
+        flash("Estimates saved")
+        return redirect(url_for("impact", days=request.form.get("days", 7)))
+    days = 30 if request.args.get("days") == "30" else 7
+    r = roi.report(con, days)
+    con.close()
+    return render_template("impact.html", r=r)
+
+
+@app.route("/cron/serial")
+def cron_serial():
+    """Optional: a free pinger (like cron-job.org) can call this every few minutes so 'come now' messages go out
+    even when no one is clicking. Protected by CRON_SECRET."""
+    secret = os.environ.get("CRON_SECRET")
+    if not secret or request.headers.get("Authorization") != f"Bearer {secret}" and request.args.get("key") != secret:
+        return jsonify({"error": "unauthorized"}), 401
+    return jsonify(sent=serial_sweep())
 
 
 @app.route("/beds")
@@ -1657,7 +1723,7 @@ def voice_ask():
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
     FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds", "place_one",
-            "appointments_today", "briefing", "patient_info"}
+            "appointments_today", "briefing", "patient_info", "impact"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:

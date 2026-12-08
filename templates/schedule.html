@@ -59,7 +59,8 @@
     {% for p in providers %}{% set rows = timeline[p.id] %}
     <section class="card doc" data-doc="{{ p.id }}">
       <div class="card-head">
-        <div><h2>{{ p.name }}</h2><div class="muted" style="font-size:13px">{{ p.clinic }} · {{ p.room }}</div></div>
+        <div><h2>{{ p.name }}</h2><div class="muted" style="font-size:13px">{{ p.clinic }} · {{ p.room }}
+          {% set ln = lines.get(p.id) %}{% if ln and ln.in_line %} · <span class="mono" title="Pace {{ ln.pace_how }}">~{{ ln.pace }} min each</span>{% if ln.late_by >= 15 %} · <span class="warn-t">running {{ ln.late_by }} min late</span>{% endif %}{% endif %}</div></div>
         {% set booked = rows|selectattr('a')|list|length %}
         <span class="mono muted">{{ booked }} booked · {{ rows|rejectattr('a')|rejectattr('past')|list|length }} open</span>
       </div>

@@ -137,7 +137,7 @@
             </span>
           </a>
           <div class="dc-foot">
-            <span class="mono muted">{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}</span>
+            <span class="mono muted">{% if c.line and c.line.in_line %}~{{ c.line.pace }} min each{% if c.line.late_by >= 15 %} · <span class="warn-t">{{ c.line.late_by }} min late</span>{% endif %}{% else %}{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}{% endif %}</span>
             {% if c.next %}<a class="btn small" href="{{ url_for('schedule', date=c.next[:10], doc=c.p.id, slot=c.next_slot) }}">Book</a>{% endif %}
           </div>
         </div>

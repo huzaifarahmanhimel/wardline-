@@ -531,7 +531,19 @@ def p_patient_info(con, a, r, B, H):
                f"{p['mrn']} is {p['name']}, {where_en}. Owes {tk(due, False)}. Cover: {p['payer'] or 'self-pay'}.", r["link"])
 
 
+def p_impact(con, a, r, B, H):
+    import roi
+    x = roi.report(con, 30 if a.get("month") else 7)
+    r["link"] = H["url_for"]("impact")
+    top = x["agents"][0]["name"] if x["agents"] else None
+    return say(r, B, f"গত {bn(x['days'])} দিনে এজেন্টরা {bn(x['tasks'])}টা কাজ করেছে, প্রায় {bn(round(x['hours'], 1))} ঘণ্টা স্টাফ সময় বেঁচেছে, মানে {tk(x['money'], True)}।"
+                     + (f" সবচেয়ে বেশি: {top}।" if top else "") + f" এই হারে মাসে প্রায় {tk(x['per_month_money'], True)}।",
+               f"In the last {x['days']} days the agents did {x['tasks']} tasks and saved about {x['hours']:.1f} staff hours, worth {tk(x['money'], False)}."
+               + (f" Most from {top}." if top else "") + f" At this pace that's about {tk(x['per_month_money'], False)} a month.")
+
+
 PROPOSE = {
+    "impact": p_impact,
     "patient_info": p_patient_info,
     "cancel_visit": p_visit("cancel_visit"), "no_show": p_visit("no_show"), "move_visit": p_visit("move_visit"), "missed_all": p_missed_all,
     "assign_bed": p_assign_bed, "place_one": p_place_one, "place_beds": p_place_all, "bed_clean": p_bed_state("bed_clean"), "bed_service": p_bed_state("bed_service"), "bed_request": p_bed_request,

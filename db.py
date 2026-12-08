@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS exceptions (
     id INTEGER PRIMARY KEY, agent TEXT, kind TEXT, summary TEXT, detail TEXT,
     action TEXT, status TEXT DEFAULT 'open', created_at TEXT, resolved_by TEXT, resolved_at TEXT
 );
+CREATE TABLE IF NOT EXISTS serial_alerts (
+    id INTEGER PRIMARY KEY, appointment_id INTEGER, stage TEXT, sent_at TEXT, UNIQUE(appointment_id, stage)
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, entity TEXT, entity_id INTEGER, detail TEXT
 );
@@ -102,7 +106,7 @@ PERMISSIONS = {
     "staffing": {"shifts", "exceptions", "audit_log"},
     "inventory": {"purchase_orders", "exceptions", "audit_log"},
     "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "inventory", "exceptions", "audit_log"},
-    "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients"},  # patients: chatbot registration only
+    "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients", "serial_alerts"},  # patients: chatbot registration only
     "staff": None,  # humans: unrestricted on admin tables
 }
 

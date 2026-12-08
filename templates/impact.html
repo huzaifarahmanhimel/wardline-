@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Impact{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>What the agents saved</h1>
+    <p class="sub">Every task below was really done by an agent or by voice; the counts come from the audit log. Time and money use the minutes-per-task and hourly cost at the bottom of this page, which are estimates. Change them to your hospital's own numbers.</p>
+  </div>
+  <div class="tabs">
+    <a href="{{ url_for('impact', days=7) }}" class="{{ 'on' if r.days == 7 }}">Last 7 days</a>
+    <a href="{{ url_for('impact', days=30) }}" class="{{ 'on' if r.days == 30 }}">Last 30 days</a>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="card stat lead"><div class="label">Staff time saved</div><div class="figure num">{{ '%.1f'|format(r.hours) }} h</div>
+    <div class="note">{{ r.tasks }} tasks done without a person</div></div>
+  <div class="card stat"><div class="label">Worth, at ৳{{ '%g'|format(r.rate) }} an hour</div><div class="figure num">{{ r.money|money }}</div>
+    <div class="note">in the last {{ r.days }} days</div></div>
+  <div class="card stat"><div class="label">At this pace, per month</div><div class="figure num">{{ r.per_month_money|money }}</div>
+    <div class="note">{{ '%.1f'|format(r.per_week_hours) }} h a week · about {{ '%.1f'|format(r.fte) }} full-time {{ 'person' if r.fte < 1.5 else 'people' }}</div></div>
+  <div class="card stat"><div class="label">Handled without a person</div><div class="figure num">{{ r.auto_share }}%</div>
+    <div class="note">{{ r.escalated }} {{ 'item' if r.escalated == 1 else 'items' }} still went to Needs a person</div></div>
+</div>
+{% if r.have_days < r.days %}<p class="muted im-note">Based on {{ r.have_days }} {{ 'day' if r.have_days == 1 else 'days' }} of activity so far. The monthly figure projects that pace forward.</p>{% endif %}
+
+<div class="split im-split">
+  <section class="card">
+    <div class="card-head"><h2>Hours saved by agent</h2><span class="mono muted">last {{ r.days }} days</span></div>
+    {% if r.agents %}
+    <ul class="im-bars">
+      {% for a in r.agents %}
+      <li><span class="im-name">{{ a.name }}</span><span class="im-track"><i style="width:{{ a.pct }}%"></i></span><span class="mono im-val">{{ '%.1f'|format(a.hours) }} h</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted" style="padding:0 24px 24px">No agent work recorded yet. Press Run all agents.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>How this is worked out</h2></div>
+    <p class="muted im-how">For each task: how many times an agent did it × the minutes a person would spend on it by hand. A weekly roster counts once a week, however often the agent rebuilds it. Clinical work is never counted; agents don't do any.</p>
+  </section>
+</div>
+
+<section class="card">
+  <form method="post">
+    <input type="hidden" name="days" value="{{ r.days }}">
+    <div class="card-head"><h2>Tasks and estimates</h2><button class="btn small go">{{ ui.icon('check') }}Save estimates</button></div>
+    <table class="stack-sm im-table">
+      <tr><th>Task</th><th>Agent</th><th class="num">Done</th><th class="num">Minutes by hand</th><th class="num">Hours saved</th><th class="num">Worth</th></tr>
+      {% for t in r.rows %}
+      <tr class="{{ 'muted-row' if not t.count }}">
+        <td data-l="Task">{{ t.label }}<div class="muted im-what">{{ t.what }}</div></td>
+        <td data-l="Agent" class="secondary">{{ t.agent_name }}</td>
+        <td data-l="Done" class="num mono">{{ t.count }}</td>
+        <td data-l="Minutes by hand" class="num"><input class="im-in mono" name="m_{{ t.key }}" type="number" min="0" max="600" step="0.5" value="{{ '%g'|format(t.each) }}" aria-label="Minutes for {{ t.label }}"></td>
+        <td data-l="Hours saved" class="num mono">{{ '%.1f'|format(t.hours) }}</td>
+        <td data-l="Worth" class="num mono">{{ t.money|money }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="im-total">
+        <td colspan="3">Staff cost per hour (৳)</td>
+        <td class="num"><input class="im-in mono" name="rate" type="number" min="0" step="10" value="{{ '%g'|format(r.rate) }}" aria-label="Staff cost per hour in taka"></td>
+        <td class="num mono">{{ '%.1f'|format(r.hours) }}</td><td class="num mono">{{ r.money|money }}</td>
+      </tr>
+    </table>
+  </form>
+</section>
+{% endblock %}

@@ -102,11 +102,33 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 - A reply to a patient is read back word for word before it is sent.
 - Every voice question and action is written to the audit log with "by voice".
 
+## Live serial tracker (Telegram)
+
+Patients who chat with the hospital bot get live updates about their place in the doctor's line today:
+
+- **Come now:** when 3 or fewer are ahead and their time is within an hour, if they haven't checked in yet.
+- **Checked in:** their serial number, how many are ahead and the expected time.
+- **Near / next:** when 2 or fewer are ahead, and when they are next.
+- They can also ask the bot any time ("amar serial kokhon?").
+- The expected time uses the doctor's real pace today (the gaps between finished visits), falling back to the slot length.
+- Each update goes out once and is saved in the patient's messages. Updates are checked after every change on the site.
+  To also send them when nobody is clicking, a free pinger such as cron-job.org can call `/cron/serial?key=CRON_SECRET`
+  every 5 minutes.
+- Doctor cards on the Overview and Appointments pages show each doctor's pace and how late they are running.
+
+## Impact (ROI)
+
+The Impact page counts the work the agents really did (from the audit log) and converts it into staff hours and taka,
+using minutes-per-task and an hourly staff cost that the hospital can edit on the page. It shows the last 7 or 30 days,
+a monthly projection, the full-time staff it equals, and how much was handled without a person.
+Ask by voice: "ei shoptah e agent ra koto shomoy bachalo?"
+
 ## Files
 
 - `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write
 - `agents.py` the six agents plus discharge and exception handling
 - `ai.py` the optional Groq layer and its prompts
+- `serial.py` the live serial tracker; `roi.py` the Impact page numbers
 - `voice.py` and `voice_actions.py` the voice assistant: understanding, answers, and every action it can propose and run
 - `app.py` Flask routes, including the daily cron route
 - `vercel.json` Vercel settings and the daily agent run

@@ -146,8 +146,9 @@ class Bot:
 
     def upcoming(self):
         return self.con.execute("SELECT a.*, pr.name prov, pr.clinic, pr.room FROM appointments a JOIN providers pr ON pr.id=a.provider_id "
-                                "WHERE a.patient_id=? AND a.status='booked' AND a.start > ? ORDER BY a.start LIMIT 1",
-                                (self.s["patient_id"], iso(now()))).fetchone()
+                                "WHERE a.patient_id=? AND ((a.status='booked' AND a.start > ?) OR "
+                                "(a.status IN ('booked','checked in') AND date(a.start)=date(?))) ORDER BY a.start LIMIT 1",
+                                (self.s["patient_id"], iso(now()), iso(now()))).fetchone()
 
     def free_slots(self, provider_id, start_day, skip=0, n=3):
         start = max(iso(now() + timedelta(minutes=30)), start_day.isoformat() + " 00:00")
@@ -327,7 +328,20 @@ class Bot:
             return self.finish()
         if kind == "mine":
             a = self.upcoming()
-            if a:
+            live = None
+            if a and a["start"][:10] == now().date().isoformat():
+                import serial
+                live = serial.where(self.con, a["id"])
+            if live:
+                eta = live["eta"].strftime("%H:%M")
+                here = live["status"] == "checked in"
+                late_bn = f" ডাক্তার প্রায় {serial.bn(live['late_by'])} মিনিট দেরিতে চলছেন।" if live["late_by"] >= 15 else ""
+                late_en = f" The doctor is running about {live['late_by']} minutes late." if live["late_by"] >= 15 else ""
+                self.say(f"আজ {a['prov']} ({a['clinic']}), রুম {a['room']}। আপনার সিরিয়াল নম্বর {serial.bn(live['serial'])}, আপনার আগে {serial.bn(live['ahead'])} জন। "
+                         f"আনুমানিক {serial.bn(eta)} এ ডাক পড়বে।{late_bn}" + ("" if here else " এসে রিসেপশনে চেক-ইন করবেন।") + " পালা কাছে এলে এখানে জানিয়ে দেবো।",
+                         f"Today with {a['prov']} ({a['clinic']}), room {a['room']}. Your serial number is {live['serial']}, with {live['ahead']} ahead of you. "
+                         f"Expected around {eta}.{late_en}" + ("" if here else " Please check in at reception when you arrive.") + " I'll message you here when your turn is close.")
+            elif a:
                 self.say(f"আপনার পরের সিরিয়াল: {self.when(a['start'], 'bn')}, {a['prov']} ({a['clinic']}), রুম {a['room']}। ১৫ মিনিট আগে আসবেন।",
                          f"Your next visit: {self.when(a['start'], 'en')} with {a['prov']} ({a['clinic']}), room {a['room']}. Please come 15 minutes early.")
             else:
