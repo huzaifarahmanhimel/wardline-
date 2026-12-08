@@ -186,7 +186,8 @@ Actions (staff will confirm before anything happens):
 - discharge {"name": "..."}       discharge an admitted patient
 - book {"name": "...", "doctor": "<doctor or clinic in English or null>", "day": "YYYY-MM-DD|null", "reason": "<short or null>"}
 - issue_stock {"item": "<English>", "qty": <number>, "ward": "A|B|C|D|null"}
-- place_beds {}                   let the bed agent place everyone waiting for a bed
+- place_beds {}                   place everyone on the bed waiting list ("waiting patient der bed e bosao")
+- place_one {"name": "..."}       put ONE named waiting patient in a free bed of their ward ("Sadia Roy ke bed dao"); use assign_bed when a bed label is given
 - run_agent {"agent": "scheduling|beds|staffing|inventory|billing|comms|all"}
 - cancel_visit {"name": "..."} / no_show {"name": "..."} / missed_all {} (mark every missed visit today no-show)
 - move_visit {"name": "...", "day": "YYYY-MM-DD|null"}

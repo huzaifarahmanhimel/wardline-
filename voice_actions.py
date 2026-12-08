@@ -179,10 +179,70 @@ def p_assign_bed(con, a, r, B, H):
         return which(r, req, B, lambda x: x["priority"], lambda x: f"put {x['name']} in {label}")
     if req:
         x = req[0]
-        return propose(r, "assign_bed", {"req": x["id"], "bed": bed["id"]}, f"অপেক্ষায় থাকা {x['name']} কে বেড {label} ({bed['wname']}) এ ভর্তি করবো?",
-                       f"Admit {x['name']} from the waiting list to bed {label} ({bed['wname']})?", B)
+        rw = con.execute("SELECT br.ward_id, w.name FROM bed_requests br JOIN wards w ON w.id=br.ward_id WHERE br.id=?", (x["id"],)).fetchone()
+        warn_bn = f" খেয়াল করুন: অনুরোধ ছিল {rw['name']} ওয়ার্ডের জন্য।" if rw["ward_id"] != bed["ward_id"] else ""
+        warn_en = f" Note: the request was for {rw['name']}." if rw["ward_id"] != bed["ward_id"] else ""
+        return propose(r, "assign_bed", {"req": x["id"], "bed": bed["id"]}, f"অপেক্ষায় থাকা {x['name']} কে বেড {label} ({bed['wname']}) এ ভর্তি করবো?{warn_bn}",
+                       f"Admit {x['name']} from the waiting list to bed {label} ({bed['wname']})?{warn_en}", B)
     return say(r, B, f"{a['name']} বেডের অপেক্ষার তালিকায় নেই। আগে বেড রিকোয়েস্ট দিন।",
                f"{a['name']} isn't on the bed waiting list. Add a bed request first.", H["url_for"]("beds"))
+
+
+def free_beds(con, ward_id):
+    return [x["label"] for x in con.execute("SELECT label FROM beds WHERE ward_id=? AND status='available' ORDER BY label", (ward_id,))]
+
+
+def p_place_one(con, a, r, B, H):
+    """Put one waiting patient in the first free bed of the ward they were requested for."""
+    if not has_who(a.get("name")):
+        return p_place_all(con, a, r, B, H)
+    req = like(con, "SELECT br.*, p.name, p.mrn, w.name wname, w.code FROM bed_requests br JOIN patients p ON p.id=br.patient_id "
+                    "JOIN wards w ON w.id=br.ward_id WHERE {where} AND br.status='waiting'", a["name"])
+    if len(req) > 1:
+        return which(r, req, B, lambda x: x["mrn"], lambda x: f"{x['mrn']} ke bed dao")
+    if not req:
+        return say(r, B, f"{a['name']} বেডের অপেক্ষার তালিকায় নেই।", f"{a['name']} isn't on the bed waiting list.", H["url_for"]("beds") + "#waiting")
+    x = req[0]
+    free = free_beds(con, x["ward_id"])
+    if not free:
+        other = con.execute("SELECT b.label, w.name FROM beds b JOIN wards w ON w.id=b.ward_id WHERE b.status='available' ORDER BY b.label LIMIT 3").fetchall()
+        alt_bn = (" অন্য ওয়ার্ডে খালি: " + ", ".join(o["label"] for o in other) + f"। চাইলে বলুন: {x['mrn']} ke {other[0]['label']} e dao।") if other else " হাসপাতালে এখন কোনো বেড খালি নেই।"
+        alt_en = (" Free elsewhere: " + ", ".join(f"{o['label']} ({o['name']})" for o in other) + f". To use one, say: put {x['mrn']} in {other[0]['label']}.") if other else " No bed is free anywhere right now."
+        r["link"] = H["url_for"]("beds")
+        return say(r, B, f"{x['name']} এর জন্য {x['wname']} ওয়ার্ডে কোনো বেড খালি নেই।" + alt_bn,
+                   f"{x['wname']} has no free bed for {x['name']}." + alt_en)
+    bed = con.execute("SELECT * FROM beds WHERE label=?", (free[0],)).fetchone()
+    return propose(r, "assign_bed", {"req": x["id"], "bed": bed["id"]},
+                   f"{x['name']} ({bn(x['mrn'])}) কে {x['wname']} এর বেড {free[0]} এ ভর্তি করবো?",
+                   f"Admit {x['name']} ({x['mrn']}) to bed {free[0]} in {x['wname']}?", B)
+
+
+def p_place_all(con, a, r, B, H):
+    rows = con.execute("SELECT br.*, p.name, w.name wname FROM bed_requests br JOIN patients p ON p.id=br.patient_id JOIN wards w ON w.id=br.ward_id "
+                       "WHERE br.status='waiting' ORDER BY CASE br.priority WHEN 'urgent' THEN 0 ELSE 1 END, br.created_at").fetchall()
+    if not rows:
+        return say(r, B, "এখন কেউ বেডের অপেক্ষায় নেই।", "No one is waiting for a bed.")
+    left = {}
+    can, cant = [], []
+    for x in rows:
+        if x["ward_id"] not in left:
+            left[x["ward_id"]] = len(free_beds(con, x["ward_id"]))
+        if left[x["ward_id"]] > 0:
+            left[x["ward_id"]] -= 1
+            can.append(x)
+        else:
+            cant.append(x)
+    if not can:
+        r["link"] = H["url_for"]("beds")
+        names = ", ".join(f"{x['name']} ({x['wname']})" for x in cant)
+        return say(r, B, f"কাউকে বসানো যাচ্ছে না, ওদের ওয়ার্ডে বেড খালি নেই: {names}। অন্য ওয়ার্ডে দিতে বলুন, যেমন: {cant[0]['name']} ke A04 e dao।",
+                   f"No one can be placed yet; their wards are full: {names}. To use another ward's bed, say e.g. put {cant[0]['name']} in A04.")
+    msg_bn = f"{bn(len(can))} জনকে বেডে বসাবো: " + ", ".join(x["name"] for x in can) + "।"
+    msg_en = f"Place {len(can)} in beds: " + ", ".join(x["name"] for x in can) + "."
+    if cant:
+        msg_bn += " " + ", ".join(x["name"] for x in cant) + " অপেক্ষায় থাকবেন, ওদের ওয়ার্ড ভর্তি।"
+        msg_en += " " + ", ".join(x["name"] for x in cant) + " will keep waiting; their ward is full."
+    return propose(r, "place_beds", {}, msg_bn + " করবো?", msg_en + " Go ahead?", B)
 
 
 def p_bed_state(kind):
@@ -474,7 +534,7 @@ def p_patient_info(con, a, r, B, H):
 PROPOSE = {
     "patient_info": p_patient_info,
     "cancel_visit": p_visit("cancel_visit"), "no_show": p_visit("no_show"), "move_visit": p_visit("move_visit"), "missed_all": p_missed_all,
-    "assign_bed": p_assign_bed, "bed_clean": p_bed_state("bed_clean"), "bed_service": p_bed_state("bed_service"), "bed_request": p_bed_request,
+    "assign_bed": p_assign_bed, "place_one": p_place_one, "place_beds": p_place_all, "bed_clean": p_bed_state("bed_clean"), "bed_service": p_bed_state("bed_service"), "bed_request": p_bed_request,
     "set_shift": p_set_shift, "fill_gap": p_fill_gap,
     "order_stock": p_order, "approve_po": p_po("approve_po"), "receive_po": p_po("receive_po"), "stock_count": p_count,
     "take_payment": p_payment, "print_bill": p_open("print_bill"), "open_profile": p_open("open_profile"), "register": p_register,
@@ -638,4 +698,15 @@ def run(con, action, p, who, H):
     if action in ("approve_decision", "reject_decision"):
         msg = H["resolve"](con, p["exc"], "approve" if action == "approve_decision" else "reject", who)
         return True, f"{msg}.", "অনুমোদন দেওয়া হয়েছে।" if action == "approve_decision" else "বাতিল করা হয়েছে।", U("exceptions")
+    if action == "place_beds":
+        before = {x["id"]: x["name"] for x in con.execute("SELECT br.id, p.name FROM bed_requests br JOIN patients p ON p.id=br.patient_id WHERE br.status='waiting'")}
+        H["run_agent"](con, "beds")
+        still = {x["id"] for x in con.execute("SELECT id FROM bed_requests WHERE status='waiting'")}
+        placed = [n for i, n in before.items() if i not in still]
+        waiting = [n for i, n in before.items() if i in still]
+        en = (f"Placed {len(placed)}: " + ", ".join(placed) + "." if placed else "No one could be placed.") + \
+             (f" Still waiting (ward full): " + ", ".join(waiting) + "." if waiting else "")
+        bn_ = (f"{bn(len(placed))} জনকে বেডে বসানো হয়েছে: " + ", ".join(placed) + "।" if placed else "কাউকে বসানো যায়নি।") + \
+              (" এখনো অপেক্ষায় (ওয়ার্ড ভর্তি): " + ", ".join(waiting) + "।" if waiting else "")
+        return bool(placed), en, bn_, U("beds")
     return False, "Unknown action.", "অজানা কাজ।", None

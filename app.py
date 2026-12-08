@@ -1656,7 +1656,7 @@ def voice_ask():
     page_key = next((k for k in ("beds", "supplies", "messages", "schedule", "staffing") if page.startswith("/" + k)), None)
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
-    FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds",
+    FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds", "place_one",
             "appointments_today", "briefing", "patient_info"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"

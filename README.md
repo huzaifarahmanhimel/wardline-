@@ -87,7 +87,7 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 | Area | Say, for example |
 |---|---|
 | Appointments | "Fahim er appointment cancel koro", "mark Fahim no-show", "move Fahim's appointment to Sunday", "mark all missed visits no-show" |
-| Beds | "Rahima ke A05 e dao", "B03 porishkar hoyeche", "take C02 out of service", "Rahima er jonno C ward e bed lagbe" |
+| Beds | "waiting patient der bed e bosao", "Sadia Roy ke bed dao", "Rahima ke A05 e dao", "B03 porishkar hoyeche", "take C02 out of service", "Rahima er jonno C ward e bed lagbe" |
 | Staffing | "put Imran on night shift tomorrow", "Nasrin ke kal chuti dao", "fill the night shift gap in ward B" |
 | Supplies | "order 20 boxes of gloves", "approve the morphine order", "gloves delivery eseche", "we counted 30 boxes of gloves" |
 | Billing | "Sadia Roy 2000 taka bkash e dise", "print Sadia Roy's bill" |

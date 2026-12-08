@@ -163,6 +163,11 @@ def more_actions(t, text, out):
         return out("move_visit", name=name_from(text, r"(move|sorao|reschedule|appointment|visit|serial|the|of|to|tomorrow|today|kal|aj|porshu|monday|tuesday|wednesday|thursday|saturday|sunday)"),
                    day=d.isoformat() if d else None)
     bed = bed_label(text)
+    PLACE = r"(dao|দাও|daw|bosao|বসাও|bosai|বসিয়ে|bosiye|place|put|assign|admit|vorti|ভর্তি|give)"
+    if not bed and re.search(r"(bed|বেড)", t) and re.search(PLACE, t) and not re.search(r"(request|lagbe|লাগবে|chai\b|clean|porishkar|পরিষ্কার|khali\b|খালি|koyta|কয়টা)", t):
+        who = name_from(text, r"(waiting|wait|list|bed|beds|patients?|rogi|der|ke|ki|e|te|er|ekta|a|an|in|to|the|them|everyone|all|sob|sobai|shobai|"
+                              r"dao|daw|bosao|bosai|bosiye|place|put|assign|admit|vorti|give|koro|please|plz|jara|ache|ase|ward)")
+        return out("place_one", name=who) if who else out("place_beds")
     if bed and re.search(r"(clean|porishkar|পরিষ্কার|ready|তৈরি)", t):
         return out("bed_clean", bed=bed)
     if bed and re.search(r"(out of service|bondho|বন্ধ|block|chalu|চালু|back in service|kholo|খোলো)", t):
@@ -686,14 +691,14 @@ def _book(con, a, r, B, H):
 
 
 ACTIONS = {"check_in": _check_in, "mark_seen": lambda con, a, r, B, H: _check_in(con, a, r, B, H, seen=True),
-           "discharge": _discharge, "place_beds": _place_beds, "issue_stock": _issue, "book": _book}
+           "discharge": _discharge, "issue_stock": _issue, "book": _book}
 
 
 def execute(con, action, p, who, H):
     """Run an action the staff member said yes to. Returns (ok, English text, Bangla text, link)."""
     import db
     import voice_actions
-    if action not in ("check_in", "mark_seen", "discharge", "place_beds", "issue_stock", "book"):
+    if action not in ("check_in", "mark_seen", "discharge", "issue_stock", "book"):
         return voice_actions.run(con, action, p, who, H)
     if action in ("check_in", "mark_seen"):
         a = con.execute("SELECT ap.*, pt.name FROM appointments ap JOIN patients pt ON pt.id=ap.patient_id WHERE ap.id=?", (p["aid"],)).fetchone()
