@@ -147,7 +147,21 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
   .tg-card { flex-wrap: wrap; padding: 16px; }
   .tg-txt { flex-basis: calc(100% - 60px); }
   .tg-cta { width: 100%; justify-content: center; height: 44px; }
-  .tk-actions { flex-direction: column-reverse; align-items: stretch; }
+  .tk-actions { flex-direction: column; align-items: stretch; }
   .tk-actions .pub-btn.ghost { justify-content: center; }
   .tk-actions .pub-link { width: 100%; }
+}
+
+/* Telegram row inside the ticket */
+.tk-tg { display: flex; align-items: center; gap: 14px; padding: 16px 24px; border-top: 1px solid var(--line); background: #f0f6fa;
+  color: var(--text); text-decoration: none; transition: background .15s; }
+.tk-tg:hover { background: #e6f1f8; }
+.tk-tg:hover .tg-cta { background: #1b8bc0; }
+.tk-tg:focus-visible { outline: 2px solid #229ED9; outline-offset: -2px; }
+.tg-ic.sm { width: 40px; height: 40px; }
+.tg-ic.sm svg { width: 20px; height: 20px; }
+@media (max-width: 560px) {
+  .tk-tg { flex-wrap: wrap; padding: 16px 20px; }
+  .tk-tg .tg-txt { flex-basis: calc(100% - 56px); }
+  .tk-tg .tg-cta { width: 100%; justify-content: center; height: 44px; }
 }

@@ -28,15 +28,16 @@
       <p>{{ 'হাসপাতালে আপনার সময়ের ১৫ মিনিট আগে আসবেন এবং রিসেপশনে এই কোডটা দেখাবেন। সেদিন এই পেজে লাইভ দেখতে পাবেন আপনার আগে কয়জন আছে।' if B else 'Please arrive 15 minutes early and show this code at reception. On the day, this page shows live how many are ahead of you.' }}</p>
     {% endif %}
   </div>
+  {% if bot and d.state in ('booked','here') %}
+  <a class="tk-tg" href="https://t.me/{{ bot }}?start={{ code }}" target="_blank" rel="noopener">
+    <span class="tg-ic sm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 3.6 2.9 10.8c-1 .4-1 1.8.1 2.1l4.6 1.4 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.7 4.7 3.5c.7.5 1.7.1 1.9-.7l3.2-15.4c.2-1-.8-1.8-1.7-1.4zM9.8 14.2l8.4-7.6-6.6 8.6-.3 3.3-1.5-4.3z"/></svg></span>
+    <span class="tg-txt"><b>{{ 'টেলিগ্রামে লাইভ আপডেট' if B else 'Live updates on Telegram' }}</b><span>{{ 'পালা কাছে এলে মেসেজ পাবেন। নম্বর লিখতে হবে না।' if B else 'Get a message when your turn is close. No number to type.' }}</span></span>
+    <span class="tg-cta">{{ 'টেলিগ্রাম খুলুন' if B else 'Open Telegram' }}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+  </a>
+  {% endif %}
 </section>
 
-{% if bot and d.state in ('booked','here') %}
-<a class="tg-card" href="https://t.me/{{ bot }}?start={{ code }}" target="_blank" rel="noopener">
-  <span class="tg-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 3.6 2.9 10.8c-1 .4-1 1.8.1 2.1l4.6 1.4 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.7 4.7 3.5c.7.5 1.7.1 1.9-.7l3.2-15.4c.2-1-.8-1.8-1.7-1.4zM9.8 14.2l8.4-7.6-6.6 8.6-.3 3.3-1.5-4.3z"/></svg></span>
-  <span class="tg-txt"><b>{{ 'টেলিগ্রামে লাইভ আপডেট' if B else 'Live updates on Telegram' }}</b><span>{{ 'পালা কাছে এলে মেসেজ পাবেন। নম্বর লিখতে হবে না।' if B else 'Get a message when your turn is close. No number to type.' }}</span></span>
-  <span class="tg-cta">{{ 'টেলিগ্রাম খুলুন' if B else 'Open Telegram' }}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-</a>
-{% endif %}
+
 
 <div class="tk-actions">
   <a class="pub-btn ghost" href="{{ url_for('public.book') }}">{{ 'আরেকটা সিরিয়াল নিন' if B else 'Book another visit' }}</a>
