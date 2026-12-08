@@ -2031,7 +2031,7 @@ def reset():
 
 
 # the patient side: public booking page and live status pages (no login)
-from public import bp as public_bp  # noqa: E402
+from patient_site import bp as public_bp  # noqa: E402
 app.register_blueprint(public_bp)
 
 

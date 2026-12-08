@@ -79,7 +79,7 @@ def book():
     if need:
         pick = A().AGENTS["scheduling"].suggest(con, need)
     con.close()
-    return render_template("public/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL,
+    return render_template("patient/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL,
                            relday=relday, fmt_time=fmt_time, clinic_bn=CLINIC_BN)
 
 
@@ -101,7 +101,7 @@ def book_doctor(pid):
     day_list = sorted(days)
     want = request.args.get("day")
     sel = next((d for d in day_list if d.isoformat() == want), day_list[0] if day_list else None)
-    return render_template("public/doctor.html", B=B, p=p, days=day_list, sel=sel, slots=days.get(sel, []), hospital=A().HOSPITAL,
+    return render_template("patient/doctor.html", B=B, p=p, days=day_list, sel=sel, slots=days.get(sel, []), hospital=A().HOSPITAL,
                            need=(request.args.get("need") or "")[:200], err=request.args.get("err"), slot=request.args.get("slot", type=int),
                            relday=relday, fmt_time=fmt_time, fmt_day=fmt_day, clinic_bn=CLINIC_BN)
 
@@ -200,7 +200,7 @@ def status(code):
     d = status_data(con, code, B)
     bot = A().tg_bot_name() if A().tg_token() else None
     con.close()
-    return render_template("public/status.html", B=B, d=d, code=code.upper(), new=request.args.get("new"), hospital=A().HOSPITAL, bot=bot)
+    return render_template("patient/status.html", B=B, d=d, code=code.upper(), new=request.args.get("new"), hospital=A().HOSPITAL, bot=bot)
 
 
 @bp.route("/s/<code>.json")
@@ -240,4 +240,4 @@ def find():
         if ok:
             return redirect(url_for("public.status", code=code))
         err = True
-    return render_template("public/find.html", B=B, err=err, hospital=A().HOSPITAL)
+    return render_template("patient/find.html", B=B, err=err, hospital=A().HOSPITAL)

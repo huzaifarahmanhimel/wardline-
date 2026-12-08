@@ -1,4 +1,4 @@
-{% extends "public/base.html" %}
+{% extends "patient/base.html" %}
 {% block title %}{{ p.name }}{% endblock %}
 {% block content %}
 <a class="pub-back" href="{{ url_for('public.book') }}">‹ {{ 'সব ডাক্তার' if B else 'All doctors' }}</a>

@@ -104,7 +104,7 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 
 ## Patient booking site (/book)
 
-The patient side lives in the same project, at public pages that need no login (`public.py`, `templates/public/`):
+The patient side lives in the same project, at public pages that need no login (`patient_site.py`, `templates/patient/`):
 
 - `/book` lists the doctors with their next free time. "Not sure which doctor?" suggests a department from one line
   (AI when the key is set, Bangla/Banglish/English keyword rules otherwise). It is not medical advice and says so.
