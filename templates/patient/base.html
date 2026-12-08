@@ -35,9 +35,9 @@
     <div class="tgw-body">
       <div class="tgw-msg">{{ 'আসসালামু আলাইকুম!' if B else 'Hello!' }}<br>{{ 'আমি হাসপাতালের সহকারী। ডাক্তারের সিরিয়াল নিতে, সময় বদলাতে বা আপনার সিরিয়াল কখন আসবে জানতে সাহায্য করতে পারি।' if B else "I'm the hospital assistant. I can book a doctor, change your time, or tell you when your turn is coming." }}<span class="tgw-time">{{ 'এখন' if B else 'now' }}</span></div>
       <div class="tgw-quick">
-        <a href="https://t.me/{{ tg_bot }}?start=book" target="_blank" rel="noopener">{{ 'ডাক্তার দেখাতে চাই' if B else 'Book a doctor' }}</a>
-        <a href="https://t.me/{{ tg_bot }}?start=mine" target="_blank" rel="noopener">{{ 'আমার সিরিয়াল কবে?' if B else 'When is my appointment?' }}</a>
-        <a href="https://t.me/{{ tg_bot }}?start=hours" target="_blank" rel="noopener">{{ 'ভিজিটিং আওয়ার কখন?' if B else 'Visiting hours?' }}</a>
+        <a href="https://t.me/{{ tg_bot }}?start=book_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'ডাক্তার দেখাতে চাই' if B else 'Book a doctor' }}</a>
+        <a href="https://t.me/{{ tg_bot }}?start=mine_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'আমার সিরিয়াল কবে?' if B else 'When is my appointment?' }}</a>
+        <a href="https://t.me/{{ tg_bot }}?start=hours_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'ভিজিটিং আওয়ার কখন?' if B else 'Visiting hours?' }}</a>
       </div>
     </div>
     <a class="tgw-open" href="https://t.me/{{ tg_bot }}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 3.6 2.9 10.8c-1 .4-1 1.8.1 2.1l4.6 1.4 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.7 4.7 3.5c.7.5 1.7.1 1.9-.7l3.2-15.4c.2-1-.8-1.8-1.7-1.4zM9.8 14.2l8.4-7.6-6.6 8.6-.3 3.3-1.5-4.3z"/></svg>{{ 'টেলিগ্রামে চ্যাট শুরু করুন' if B else 'Start chat on Telegram' }}</a>

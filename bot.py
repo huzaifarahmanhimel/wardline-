@@ -191,9 +191,12 @@ class Bot:
         m = re.match(r"^/start\s+([A-Fa-f0-9]{6})$", text)
         if m:
             return self.from_ticket(m.group(1).upper())
-        m = re.match(r"^/start\s+(book|mine|hours)$", text)
-        if m:   # from the website's chat button: go straight to what they tapped
-            text = {"book": "ডাক্তার দেখাতে চাই", "mine": "আমার সিরিয়াল কবে?", "hours": "ভিজিটিং আওয়ার কখন?"}[m.group(1)]
+        m = re.match(r"^/start\s+(book|mine|hours)(?:_(bn|en))?$", text)
+        if m:   # from the website's chat button: go straight to what they tapped, in the page's language
+            self.lang = m.group(2) or "bn"
+            self.d["lang"] = self.lang
+            text = ({"book": "ডাক্তার দেখাতে চাই", "mine": "আমার সিরিয়াল কবে?", "hours": "ভিজিটিং আওয়ার কখন?"} if self.lang == "bn"
+                    else {"book": "Book a doctor", "mine": "When is my appointment?", "hours": "Visiting hours?"})[m.group(1)]
             if self.s["patient_id"]:
                 self.step("idle")
                 return self.understand(text)
