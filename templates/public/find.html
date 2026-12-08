@@ -1,0 +1,14 @@
+{% extends "public/base.html" %}
+{% block title %}{{ 'আমার বুকিং' if B else 'Find my booking' }}{% endblock %}
+{% block content %}
+<section class="pub-card">
+  <h1>{{ 'আমার বুকিং খুঁজুন' if B else 'Find my booking' }}</h1>
+  <p>{{ 'বুকিং কোড আর যে মোবাইল নম্বর দিয়ে বুক করেছিলেন সেটা দিন।' if B else 'Enter your booking code and the mobile number you booked with.' }}</p>
+  {% if err %}<p class="pub-err" role="alert">{{ 'কোড আর নম্বর মেলেনি।' if B else "That code and number don't match." }}</p>{% endif %}
+  <form method="post" class="pub-fields">
+    <label>{{ 'বুকিং কোড' if B else 'Booking code' }}<input name="code" required maxlength="8" autocapitalize="characters" placeholder="AB12CD"></label>
+    <label>{{ 'মোবাইল নম্বর' if B else 'Mobile number' }}<input name="phone" required inputmode="tel" placeholder="01XXXXXXXXX"></label>
+    <button class="pub-btn big wide">{{ 'খুঁজুন' if B else 'Find' }}</button>
+  </form>
+</section>
+{% endblock %}

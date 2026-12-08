@@ -1,0 +1,44 @@
+{% extends "public/base.html" %}
+{% block title %}{{ p.name }}{% endblock %}
+{% block content %}
+<a class="pub-back" href="{{ url_for('public.book') }}">‹ {{ 'সব ডাক্তার' if B else 'All doctors' }}</a>
+<section class="pub-docHead">
+  <span class="pub-av big" aria-hidden="true">{{ p.name.replace('Dr. ', '')[:1] }}{{ p.name.split()[-1][:1] }}</span>
+  <div><h1>{{ p.name }}</h1><p>{{ clinic_bn.get(p.clinic, p.clinic) if B else p.clinic }} · {{ 'রুম' if B else 'Room' }} {{ p.room }}</p></div>
+</section>
+
+{% set errs = {'slot': ('একটা সময় বেছে নিন।', 'Pick a time.'), 'name': ('পুরো নাম লিখুন।', 'Please write your full name.'),
+  'phone': ('সঠিক মোবাইল নম্বর দিন (০১ দিয়ে শুরু, ১১ সংখ্যা)।', 'Enter a valid mobile number (11 digits, starting 01).'),
+  'taken': ('এই সময়টা এইমাত্র অন্য কেউ নিয়েছেন। আরেকটা বেছে নিন।', 'Someone just took that time. Please pick another.'),
+  'limit': ('এই নম্বর থেকে আজ আর বুক করা যাবে না। দরকার হলে হাসপাতালে ফোন করুন।', "This number can't book any more today. Please call the hospital if you need to."),
+  'dup': ('এই ডাক্তারের কাছে ওই দিনে আপনার আগেই সিরিয়াল আছে।', 'You already have a booking with this doctor that day.')} %}
+{% if err %}<p class="pub-err" role="alert">{{ errs.get(err, ('কিছু একটা ভুল হয়েছে।','Something went wrong.'))[0 if B else 1] }}</p>{% endif %}
+
+{% if days %}
+<form method="post" class="pub-form" id="bk">
+  <input type="hidden" name="day" value="{{ sel.isoformat() }}">
+  <h2 class="pub-h2">{{ '১. দিন বেছে নিন' if B else '1. Choose a day' }}</h2>
+  <div class="pub-days" role="tablist">
+    {% for d in days %}<a role="tab" aria-selected="{{ 'true' if d == sel else 'false' }}" class="{{ 'on' if d == sel }}" href="{{ url_for('public.book_doctor', pid=p.id, day=d.isoformat(), need=need or None) }}">{{ relday(d, B) }}</a>{% endfor %}
+  </div>
+
+  <h2 class="pub-h2">{{ '২. সময় বেছে নিন' if B else '2. Choose a time' }} <span>{{ fmt_day(sel, B) }}</span></h2>
+  <div class="pub-slots">
+    {% for s in slots %}
+    <label class="pub-slot"><input type="radio" name="slot" value="{{ s.id }}" {{ 'checked' if slot == s.id }} required><span>{{ fmt_time(s.t, B) }}</span></label>
+    {% endfor %}
+  </div>
+
+  <h2 class="pub-h2">{{ '৩. আপনার তথ্য' if B else '3. Your details' }}</h2>
+  <div class="pub-fields">
+    <label>{{ 'রোগীর নাম' if B else "Patient's name" }}<input name="name" required minlength="3" maxlength="60" autocomplete="name" placeholder="{{ 'যেমন: Rahima Begum' if B else 'e.g. Rahima Begum' }}"></label>
+    <label>{{ 'মোবাইল নম্বর' if B else 'Mobile number' }}<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="01XXXXXXXXX" pattern="[0-9০-৯+\- ]{11,16}"></label>
+    <label class="wide">{{ 'কী সমস্যা? (না লিখলেও চলবে)' if B else "What's the visit for? (optional)" }}<input name="reason" maxlength="200" value="{{ need }}"></label>
+  </div>
+  <p class="pub-small">{{ 'আগে এই হাসপাতালে এসে থাকলে একই মোবাইল নম্বর দিন, আপনার পুরনো ফাইলেই যোগ হবে। নতুন হলে প্রথমবার আসার সময় এনআইডি বা জন্ম নিবন্ধন আনবেন।' if B else "If you've been here before, use the same mobile number and it goes on your existing file. If you're new, bring your NID or birth certificate on your first visit." }}</p>
+  <button class="pub-btn big">{{ 'সিরিয়াল নিশ্চিত করুন' if B else 'Confirm booking' }}</button>
+</form>
+{% else %}
+<p class="pub-empty">{{ 'এই সপ্তাহে এই ডাক্তারের কোনো খালি সময় নেই। অন্য ডাক্তার দেখুন বা হাসপাতালে ফোন করুন:' if B else 'This doctor has no free time this week. Try another doctor or call the hospital:' }} {{ hospital.phone }}</p>
+{% endif %}
+{% endblock %}

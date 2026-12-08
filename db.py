@@ -330,6 +330,12 @@ def ensure_chat(con):
         con.execute("ALTER TABLE messages ADD COLUMN channel TEXT DEFAULT 'sms'")
 
 
+def ensure_booking_codes(con):
+    """A short code for each online booking: the patient's link to their live status page."""
+    if "code" not in {r[1] for r in con.execute("PRAGMA table_info(appointments)")}:
+        con.execute("ALTER TABLE appointments ADD COLUMN code TEXT")
+
+
 def ensure_ai_notes(con):
     """Advice the AI wrote for a queued item, shown apart from the rule-based detail."""
     cols = {r[1] for r in con.execute("PRAGMA table_info(exceptions)")}
@@ -570,6 +576,7 @@ def seed(con, rng=None):
     ensure_stock_moves(con)
     ensure_ai_notes(con)
     ensure_appointments(con, demo=True)
+    ensure_booking_codes(con)
     ensure_chat(con)
     ensure_packages(con)
     seed_usage(con, rng)
@@ -603,6 +610,7 @@ def init(reset=False):
         ensure_stock_moves(con)
         ensure_ai_notes(con)
         ensure_appointments(con)
+        ensure_booking_codes(con)
         ensure_chat(con)
         con.commit()
     con.close()

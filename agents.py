@@ -37,11 +37,15 @@ class SchedulingAgent:
     summary = "Finds open slots, books visits, sends confirmations and reminders"
     ai_role = "Reads the reason for a visit and suggests the right clinic. A person still confirms"
 
-    RULES = [(["knee", "bone", "fracture", "joint", "back pain", "sprain", "shoulder"], "Orthopaedics"),
-             (["child", "baby", "son", "daughter", "infant", "vaccin"], "Paediatrics"),
-             (["heart", "chest", "palpitation", "blood pressure", "bp"], "Cardiology"),
-             (["pregnan", "antenatal", "period", "delivery"], "Obstetrics"),
-             (["surgery", "lump", "hernia", "wound", "stitches", "post-op"], "General surgery")]
+    # English, Banglish and Bangla words, so the suggestion works even when the AI is off
+    RULES = [(["knee", "bone", "fracture", "joint", "back pain", "sprain", "shoulder", "hatu", "haat", "hat ", "pa ", "komor", "kandh", "har ",
+               "hadd", "mochka", "হাঁটু", "হাড়", "কোমর", "জোড়া", "মচকা", "কাঁধ"], "Orthopaedics"),
+             (["child", "baby", "son", "daughter", "infant", "vaccin", "baccha", "bacha", "chele", "meye", "shishu", "tika", "বাচ্চা", "শিশু",
+               "ছেলে", "মেয়ে", "টিকা"], "Paediatrics"),
+             (["heart", "chest", "palpitation", "blood pressure", "bp", "buk", "pressure", "hridrog", "বুক", "হার্ট", "প্রেশার", "হৃদ"], "Cardiology"),
+             (["pregnan", "antenatal", "period", "delivery", "gorbho", "pregnant", "mashik", "গর্ভ", "প্রেগন্যান্ট", "মাসিক", "ডেলিভারি"], "Obstetrics"),
+             (["surgery", "lump", "hernia", "wound", "stitches", "post-op", "operation", "kata", "ghaa", "ga ", "chaka", "অপারেশন", "কাটা",
+               "ঘা", "চাকা", "হার্নিয়া"], "General surgery")]
 
     def suggest(self, con, reason):
         clinics = [dict(r) for r in con.execute("SELECT id, clinic FROM providers")]

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Appointments{% endblock %}
-{% block top_actions %}{{ ui.run('scheduling', 'Send reminders') }}{{ super() }}{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('public.book') }}" target="_blank" rel="noopener">{{ ui.icon('arrow') }}Patient booking site</a>{{ ui.run('scheduling', 'Send reminders') }}{{ super() }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
@@ -72,7 +72,7 @@
         <div class="tl-row v-{{ kind }}{{ ' late' if a.late }}{{ ' missed' if a.missed }}{{ ' past' if r.past and kind != 'waiting' }}{{ ' now' if r.now }}" data-kind="{{ kind }}" data-late="{{ 1 if a.late else 0 }}" data-missed="{{ 1 if a.missed else 0 }}" data-q="{{ (a.pname ~ ' ' ~ a.mrn)|lower }}">
           <button type="button" class="tl-main" data-appt="{{ a.id }}">
             <span class="tl-time mono">{{ r.t.strftime('%H:%M') }}{% if r.now %}<span class="now-tag">Now</span>{% endif %}</span>
-            <span class="tl-who"><span class="tl-name">{{ a.pname }}</span><span class="muted tl-sub"><span class="mono">{{ a.mrn }}</span>{% if a.note %} · {{ a.note }}{% endif %}{% if a.visits == 0 %} · first visit{% endif %}</span></span>
+            <span class="tl-who"><span class="tl-name">{{ a.pname }}</span><span class="muted tl-sub"><span class="mono">{{ a.mrn }}</span>{% if a.note %} · {{ a.note }}{% endif %}{% if a.code %} · <span class="mono">{{ a.code }}</span>{% endif %}{% if a.visits == 0 %} · first visit{% endif %}</span></span>
             <span class="tl-status">
               {% if kind == 'waiting' %}<span class="pill wait">Waiting {{ a.wait }} min</span>
               {% elif a.missed %}<span class="pill no">Didn't come</span>

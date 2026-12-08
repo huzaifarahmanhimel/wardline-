@@ -31,7 +31,8 @@ def _ensure_db_and_login():
     if not db.DB_PATH.exists():
         db.init()
     # Demo sign-in: every page needs a name first. The daily cron and static files don't.
-    if request.endpoint in ("login", "static", "cron_run_agents", "cron_serial", "telegram_hook") or session.get("user"):
+    if request.endpoint in ("login", "static", "cron_run_agents", "cron_serial", "telegram_hook") or session.get("user") \
+            or (request.endpoint or "").startswith("public."):
         return None
     return redirect(url_for("login", next=request.path))
 
@@ -2027,6 +2028,11 @@ def reset():
     db.init(reset=True)
     flash("Demo data reset")
     return redirect(url_for("overview"))
+
+
+# the patient side: public booking page and live status pages (no login)
+from public import bp as public_bp  # noqa: E402
+app.register_blueprint(public_bp)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+{% extends "public/base.html" %}
+{% block title %}{{ 'ডাক্তারের সিরিয়াল' if B else 'Book a doctor' }}{% endblock %}
+{% block content %}
+<section class="pub-hero">
+  <h1>{{ 'অনলাইনে ডাক্তারের সিরিয়াল নিন' if B else 'Book a doctor online' }}</h1>
+  <p>{{ 'ডাক্তার বেছে নিন, খালি সময় দেখুন, নাম আর মোবাইল নম্বর দিন। লাইনে দাঁড়াতে হবে না, সিরিয়াল কখন আসবে তাও দেখতে পাবেন।' if B else 'Pick a doctor, choose a free time, and give your name and mobile number. No queue at the counter, and you can see when your turn is coming.' }}</p>
+</section>
+
+<form class="pub-need" method="get" action="{{ url_for('public.book') }}">
+  <label for="need">{{ 'কোন ডাক্তার দেখাবেন বুঝতে পারছেন না? সমস্যাটা এক লাইনে লিখুন' if B else "Not sure which doctor? Describe the problem in one line" }}</label>
+  <div class="pub-row">
+    <input id="need" name="need" value="{{ need }}" placeholder="{{ 'যেমন: হাঁটুতে ব্যথা, বাচ্চার জ্বর' if B else 'e.g. knee pain, my child has a fever' }}" maxlength="200">
+    <button class="pub-btn">{{ 'ডাক্তার খুঁজুন' if B else 'Suggest a doctor' }}</button>
+  </div>
+  {% if pick %}<p class="pub-pick">{{ 'আপনার জন্য উপযুক্ত:' if B else 'Best match:' }} <b>{{ clinic_bn.get(pick.clinic, pick.clinic) if B else pick.clinic }}</b>. {{ 'নিচে হাইলাইট করা ডাক্তার দেখুন। এটা শুধু বিভাগ বাছাইয়ের পরামর্শ, চিকিৎসা পরামর্শ নয়।' if B else 'See the highlighted doctor below. This only suggests a department; it is not medical advice.' }}</p>{% endif %}
+</form>
+
+<h2 class="pub-h2">{{ 'ডাক্তার' if B else 'Doctors' }}</h2>
+<ul class="pub-docs">
+  {% for d in docs %}{% set p = d.p %}
+  <li class="pub-doc {{ 'picked' if pick and pick.provider_id == p.id }}">
+    <a href="{{ url_for('public.book_doctor', pid=p.id, need=need or None) }}">
+      <span class="pub-av" aria-hidden="true">{{ p.name.replace('Dr. ', '')[:1] }}{{ p.name.split()[-1][:1] }}</span>
+      <span class="pub-who">
+        <b>{{ p.name }}</b>
+        <span>{{ clinic_bn.get(p.clinic, p.clinic) if B else p.clinic }} · {{ 'রুম' if B else 'Room' }} {{ p.room }}</span>
+        <span class="pub-next {{ 'none' if not d.next }}">{% if d.next %}{{ 'পরের খালি সময়:' if B else 'Next free:' }} {{ relday(d.next.date(), B) }}, {{ fmt_time(d.next, B) }}{% else %}{{ 'এই সপ্তাহে খালি সময় নেই' if B else 'No free time this week' }}{% endif %}</span>
+      </span>
+      <span class="pub-go" aria-hidden="true">›</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

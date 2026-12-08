@@ -1,0 +1,57 @@
+{% extends "public/base.html" %}
+{% block title %}{{ 'আমার সিরিয়াল' if B else 'My booking' }}{% endblock %}
+{% block content %}
+{% if not d %}
+<section class="pub-card"><h1>{{ 'বুকিং পাওয়া যায়নি' if B else 'Booking not found' }}</h1>
+  <p>{{ 'কোডটা আবার দেখুন, অথবা' if B else 'Check the code, or' }} <a href="{{ url_for('public.find') }}">{{ 'মোবাইল নম্বর দিয়ে খুঁজুন' if B else 'find it with your mobile number' }}</a>.</p></section>
+{% else %}
+{% if new %}<p class="pub-ok" role="status">{{ 'আপনার সিরিয়াল নিশ্চিত হয়েছে। এই পেজটা সেভ করে রাখুন বা স্ক্রিনশট নিন।' if B else 'Your booking is confirmed. Save this page or take a screenshot.' }}</p>{% endif %}
+<section class="pub-card pub-ticket" id="tk" data-code="{{ code }}">
+  <div class="tk-top">
+    <div><span class="tk-lab">{{ 'সিরিয়াল নম্বর' if B else 'Serial number' }}</span><span class="tk-serial">{{ d.serial_bn if B else d.serial }}</span></div>
+    <div class="tk-code"><span class="tk-lab">{{ 'বুকিং কোড' if B else 'Booking code' }}</span><b>{{ d.code }}</b></div>
+  </div>
+  <dl class="tk-info">
+    <dt>{{ 'ডাক্তার' if B else 'Doctor' }}</dt><dd>{{ d.prov }}<span>{{ d.clinic }}</span></dd>
+    <dt>{{ 'কবে' if B else 'When' }}</dt><dd>{{ d.day }}, {{ d.time }}<span>{{ d.date }}</span></dd>
+    <dt>{{ 'কোথায়' if B else 'Where' }}</dt><dd>{{ 'রুম' if B else 'Room' }} {{ d.room }}</dd>
+  </dl>
+  <div class="tk-live" id="live" aria-live="polite">
+    {% if d.state == 'cancelled' %}<p class="tk-state off">{{ 'এই সিরিয়াল বাতিল করা হয়েছে।' if B else 'This booking was cancelled.' }}</p>
+    {% elif d.state == 'done' %}<p class="tk-state">{{ 'ডাক্তার দেখানো হয়ে গেছে। ভালো থাকবেন।' if B else 'Your visit is done. Take care.' }}</p>
+    {% elif d.state == 'missed' %}<p class="tk-state off">{{ 'আপনি আসেননি বলে মার্ক করা হয়েছে। নতুন সিরিয়াল নিন।' if B else 'Marked as missed. Please book again.' }}</p>
+    {% elif d.ahead is defined %}
+      <p class="tk-big">{% if d.ahead == 0 %}{{ 'আপনিই পরের জন' if B else "You're next" }}{% else %}{{ ('আপনার আগে ' ~ d.ahead_bn ~ ' জন') if B else (d.ahead ~ ' ahead of you') }}{% endif %}</p>
+      <p>{{ 'আনুমানিক ডাক পড়বে:' if B else 'Expected around:' }} <b>{{ d.eta }}</b>{% if d.late >= 15 %} · {{ ('ডাক্তার প্রায় ' ~ d.late_bn ~ ' মিনিট দেরিতে চলছেন') if B else ('the doctor is running about ' ~ d.late ~ ' min late') }}{% endif %}</p>
+      <p class="pub-small">{% if d.state == 'here' %}{{ 'আপনি চেক-ইন করেছেন। রুমের কাছে অপেক্ষা করুন।' if B else "You're checked in. Please wait near the room." }}{% else %}{{ 'হাসপাতালে এসে রিসেপশনে এই কোডটা দেখিয়ে চেক-ইন করুন।' if B else 'When you arrive, show this code at reception to check in.' }}{% endif %} {{ 'এই পেজ নিজে থেকেই আপডেট হয়।' if B else 'This page updates by itself.' }}</p>
+    {% else %}
+      <p>{{ 'হাসপাতালে আপনার সময়ের ১৫ মিনিট আগে আসবেন এবং রিসেপশনে এই কোডটা দেখাবেন। সেদিন এই পেজে লাইভ দেখতে পাবেন আপনার আগে কয়জন আছে।' if B else 'Please arrive 15 minutes early and show this code at reception. On the day, this page shows live how many are ahead of you.' }}</p>
+    {% endif %}
+  </div>
+</section>
+
+{% if bot and d.state in ('booked','here') %}
+<a class="pub-tg" href="https://t.me/{{ bot }}" target="_blank" rel="noopener">{{ 'টেলিগ্রামে আপডেট পেতে চাইলে এখানে চাপুন, তারপর আপনার মোবাইল নম্বর পাঠান' if B else 'Get updates on Telegram: tap here, then send your mobile number' }}</a>
+{% endif %}
+
+{% if d.can_cancel %}
+<form method="post" action="{{ url_for('public.status_cancel', code=code) }}" class="pub-cancel" onsubmit="return confirm('{{ 'সিরিয়াল বাতিল করবেন?' if B else 'Cancel this booking?' }}')">
+  <button class="pub-link">{{ 'সিরিয়াল বাতিল করুন' if B else 'Cancel this booking' }}</button>
+</form>
+{% endif %}
+<a class="pub-back" href="{{ url_for('public.book') }}">{{ 'আরেকটা সিরিয়াল নিন' if B else 'Book another visit' }}</a>
+
+{% if d.today and d.state in ('booked','here') %}
+<script>
+// refresh the live part every 30 seconds without reloading the page
+setInterval(async () => {
+  try {
+    const r = await fetch(location.pathname + '.json', {cache: 'no-store'});
+    const j = await r.json();
+    if (j.state && j.state !== '{{ d.state }}' || j.ahead !== {{ d.ahead if d.ahead is defined else 'undefined' }}) location.reload();
+  } catch (e) {}
+}, 30000);
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

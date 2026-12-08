@@ -102,6 +102,20 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 - A reply to a patient is read back word for word before it is sent.
 - Every voice question and action is written to the audit log with "by voice".
 
+## Patient booking site (/book)
+
+The patient side lives in the same project, at public pages that need no login (`public.py`, `templates/public/`):
+
+- `/book` lists the doctors with their next free time. "Not sure which doctor?" suggests a department from one line
+  (AI when the key is set, Bangla/Banglish/English keyword rules otherwise). It is not medical advice and says so.
+- `/book/<doctor>` shows free times for the next 7 days. The patient gives a name and mobile number. A known number goes
+  on the existing file; a new one creates a patient and flags the front desk on Needs a person.
+- After booking, `/s/<code>` is the patient's ticket: serial number, booking code, doctor, time and room. On the day it
+  shows live how many are ahead and the expected time, updating by itself. The patient can cancel there.
+- `/find` reopens a booking with the code and mobile number.
+- Limits: 2 online bookings per number per day, one per doctor per day. Only doctors and free times are shown,
+  never other patients. Admin pages still need a login. The Appointments page links to the booking site and shows each online booking's code.
+
 ## Live serial tracker (Telegram)
 
 Patients who chat with the hospital bot get live updates about their place in the doctor's line today:

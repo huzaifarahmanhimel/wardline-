@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="{{ 'bn' if B else 'en' }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6f3ec">
+<title>{% block title %}{% endblock %} · {{ hospital.name }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='public.css', v=asset_v) }}">
+</head>
+<body class="pub">
+<header class="pub-top">
+  <a class="pub-brand" href="{{ url_for('public.book') }}"><span class="pub-mark" aria-hidden="true"></span><span>{{ hospital.name }}</span></a>
+  <nav class="pub-lang" aria-label="Language">
+    <a href="?{{ request.query_string.decode()|replace('lang=en','')|replace('lang=bn','') }}&lang=bn" class="{{ 'on' if B }}">বাংলা</a>
+    <a href="?{{ request.query_string.decode()|replace('lang=en','')|replace('lang=bn','') }}&lang=en" class="{{ 'on' if not B }}">English</a>
+  </nav>
+</header>
+<main class="pub-main">
+{% block content %}{% endblock %}
+</main>
+<footer class="pub-foot">
+  <p>{{ 'জরুরি অবস্থায় অনলাইনে বুক করবেন না। সরাসরি ইমার্জেন্সিতে আসুন বা ৯৯৯ এ কল করুন।' if B else "In an emergency, don't book online. Come straight to Emergency or call 999." }}</p>
+  <p>{{ hospital.address }} · {{ hospital.phone }} · <a href="{{ url_for('public.find') }}">{{ 'আমার বুকিং খুঁজুন' if B else 'Find my booking' }}</a></p>
+</footer>
+</body>
+</html>
