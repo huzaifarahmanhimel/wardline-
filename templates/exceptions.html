@@ -20,6 +20,7 @@
       <div class="q-top"><span>{{ ui.agent_name(e.agent) }} · {{ e.kind|replace('_', ' ') }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
       <div class="q-sum">{{ e.summary }}</div>
       {% if e.detail %}<div class="q-detail">{{ e.detail }}</div>{% endif %}
+      {% if e.ai_note %}<div class="q-ai">{{ ui.ai_tag() }}<span>{{ e.ai_note }}</span></div>{% endif %}
       {% if e.status == 'open' %}
       {% set a = e.action|fromjson %}
       <div class="row-actions">

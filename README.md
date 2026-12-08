@@ -118,9 +118,9 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 | Agent | Does on its own | Sends to a person |
 |---|---|---|
 | Scheduling | Books first open slot, confirms, reminds 24 h ahead | Booking notes that mention symptoms |
-| Bed management | Places waiting patients in free beds, urgent first | No free bed on the ward |
-| Staffing | 7-day roster from occupancy and nurse ratios, leave, 5-shift cap, rest after nights | Uncovered shifts |
-| Supplies | Reorders below reorder point | Controlled drugs, orders over ৳50,000 |
+| Bed management | Places waiting patients in free beds, urgent first. AI suggests how to free a bed on a full ward | No free bed on the ward |
+| Staffing | 7-day roster from occupancy and nurse ratios, leave, 5-shift cap, rest after nights. AI picks the best free nurse for each gap | Uncovered shifts |
+| Supplies | Reorders below reorder point. AI explains unusual use or wastage | Controlled drugs, orders over ৳50,000, unusual use |
 | Billing | Compiles charges, checks cover, submits claims | Expired insurance |
 | Patient messages | Discharge packs, surveys, admin replies | Any clinical question, unmatched messages |
 

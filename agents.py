@@ -117,12 +117,14 @@ class BedAgent:
     key = "beds"
     name = "Bed management"
     summary = "Matches waiting patients to free beds and tracks cleaning turnover"
+    ai_role = "When a ward is full, looks at cleaning, due discharges and other wards and suggests the fastest way to free a bed. Rules still place every patient"
 
     def run(self, con):
         reqs = con.execute("SELECT r.*, p.name pname, w.name wname FROM bed_requests r JOIN patients p ON p.id=r.patient_id "
                            "JOIN wards w ON w.id=r.ward_id WHERE r.status='waiting' "
                            "ORDER BY CASE r.priority WHEN 'urgent' THEN 0 ELSE 1 END, r.created_at").fetchall()
         placed = 0
+        blocked = []
         for r in reqs:
             bed = con.execute("SELECT * FROM beds WHERE ward_id=? AND status='available' ORDER BY label LIMIT 1",
                               (r["ward_id"],)).fetchone()
@@ -130,10 +132,11 @@ class BedAgent:
                 cleaning = con.execute("SELECT COUNT(*) c FROM beds WHERE ward_id=? AND status='cleaning'",
                                        (r["ward_id"],)).fetchone()["c"]
                 hint = f"{cleaning} {'bed' if cleaning == 1 else 'beds'} in cleaning on this ward." if cleaning else "No beds in cleaning on this ward."
-                raise_exception(con, self.key, "no_bed", f"No free bed in {r['wname']} for {r['pname']}",
-                                f"Priority: {r['priority']}. Source: {r['source']}. {hint} "
-                                f"Approve to keep waiting, or reject to cancel the request.",
-                                {"type": "bed_wait", "request_id": r["id"]})
+                eid = raise_exception(con, self.key, "no_bed", f"No free bed in {r['wname']} for {r['pname']}",
+                                      f"Priority: {r['priority']}. Source: {r['source']}. {hint} "
+                                      f"Approve to keep waiting, or reject to cancel the request.",
+                                      {"type": "bed_wait", "request_id": r["id"]})
+                blocked.append((eid, r))
                 continue
             write(con, self.key, "UPDATE beds SET status='occupied', patient_id=? WHERE id=?", (r["patient_id"], bed["id"]))
             cur = write(con, self.key, "INSERT INTO admissions (patient_id, bed_id, admitted_at, expected_discharge, status) "
@@ -142,7 +145,27 @@ class BedAgent:
             write(con, self.key, "UPDATE bed_requests SET status='placed' WHERE id=?", (r["id"],))
             log(con, self.key, "assigned", "beds", bed["id"], f"{r['pname']} to {bed['label']} ({r['priority']})")
             placed += 1
-        return f"{placed} of {len(reqs)} waiting patients placed in beds"
+        noted = self._advise(con, blocked)
+        return f"{placed} of {len(reqs)} waiting patients placed in beds" + (f", AI advice on {noted} full-ward cases" if noted else "")
+
+    def _advise(self, con, blocked):
+        if not blocked or not ai.enabled():
+            return 0
+        cases = []
+        for eid, r in blocked:
+            cleaning = [x["label"] for x in con.execute("SELECT label FROM beds WHERE ward_id=? AND status='cleaning'", (r["ward_id"],))]
+            due = [f"{x['label']} due {x['expected_discharge']}" for x in con.execute(
+                "SELECT b.label, a.expected_discharge FROM admissions a JOIN beds b ON b.id=a.bed_id WHERE b.ward_id=? AND a.status='admitted' "
+                "AND a.expected_discharge<=? ORDER BY a.expected_discharge", (r["ward_id"], (date.today() + timedelta(days=1)).isoformat()))]
+            other = [f"{x['label']} ({x['name']})" for x in con.execute(
+                "SELECT b.label, w.name FROM beds b JOIN wards w ON w.id=b.ward_id WHERE b.status='available' AND b.ward_id<>? ORDER BY b.label LIMIT 4",
+                (r["ward_id"],))]
+            cases.append({"id": eid, "ward": r["wname"], "priority": r["priority"], "beds_in_cleaning": cleaning,
+                          "due_out_by_tomorrow": due, "free_on_other_wards": other})
+        notes = ai.bed_advice(cases)
+        for eid, note in notes.items():
+            db.ai_note(con, self.key, eid, note)
+        return len(notes)
 
     def mark_clean(self, con, bed_id, actor="staff"):
         write(con, actor, "UPDATE beds SET status='available' WHERE id=? AND status='cleaning'", (bed_id,))
@@ -155,6 +178,7 @@ class StaffingAgent:
     key = "staffing"
     name = "Staffing"
     summary = "Builds the 7-day nurse roster from occupancy, leave and rest rules"
+    ai_role = "For every uncovered shift, picks the best free nurse from the ones the rules allow and says why. A person still assigns"
 
     def run(self, con, start=None):
         start = start or date.today()
@@ -165,6 +189,7 @@ class StaffingAgent:
         count = {}
         last = {}  # staff_id -> (day, kind)
         gaps = 0
+        gap_list = []
         for d in days:
             ds = d.isoformat()
             for w in wards:
@@ -192,6 +217,7 @@ class StaffingAgent:
                         assigned += 1
                     if assigned < need:
                         gaps += 1
+                        gap_list.append((w, ds, kind))
                         raise_exception(con, self.key, "shortfall",
                                         f"{w['name']} {kind} shift on {d:%a %d %b} is {need - assigned} {'nurse' if need - assigned == 1 else 'nurses'} short",
                                         f"Needs {need} for {occupied} occupied beds at 1:{w['nurse_ratio']}. "
@@ -199,7 +225,40 @@ class StaffingAgent:
                                         {"type": "ack", "gap": [w["id"], ds, kind]})
         total = sum(count.values())
         log(con, self.key, "rostered", "shifts", None, f"{total} shifts over 7 days, {gaps} gaps")
-        return f"Roster built: {total} shifts over 7 days, {gaps} shifts short"
+        noted = self._advise(con, gap_list, leave, count)
+        return f"Roster built: {total} shifts over 7 days, {gaps} shifts short" + (f", AI suggested cover for {noted}" if noted else "")
+
+    def _advise(self, con, gap_list, leave, count):
+        if not gap_list or not ai.enabled():
+            return 0
+        gaps = []
+        for w, ds, kind in gap_list[:12]:   # keep one call small
+            eid = con.execute("SELECT id FROM exceptions WHERE status='open' AND kind='shortfall' AND action=?",
+                              (json.dumps({"type": "ack", "gap": [w["id"], ds, kind]}),)).fetchone()
+            if not eid:
+                continue
+            busy = {x["staff_id"] for x in con.execute("SELECT staff_id FROM shifts WHERE day=?", (ds,))}
+            prev = (date.fromisoformat(ds) - timedelta(days=1)).isoformat()
+            nights = {x["staff_id"] for x in con.execute("SELECT staff_id FROM shifts WHERE day=? AND kind='night'", (prev,))}
+            cands = []
+            for st in con.execute("SELECT s.*, w.name wname FROM staff s JOIN wards w ON w.id=s.ward_id"):
+                if st["id"] in busy or (st["id"], ds) in leave or count.get(st["id"], 0) >= st["max_shifts"]:
+                    continue
+                if kind == "day" and st["id"] in nights:
+                    continue
+                cands.append({"id": st["id"], "home_ward": st["wname"], "same_ward": st["ward_id"] == w["id"],
+                              "shifts_this_week": count.get(st["id"], 0), "limit": st["max_shifts"], "night_before": st["id"] in nights})
+            gaps.append({"id": eid["id"], "ward": w["name"], "day": ds, "shift": kind, "candidates": cands[:10]})
+        picks = ai.cover_advice(gaps)
+        for gid, p in picks.items():
+            g = next(x for x in gaps if x["id"] == gid)
+            c = next((x for x in g["candidates"] if x["id"] == p["staff_id"]), None)
+            if c:
+                c = {**c, "name": con.execute("SELECT name FROM staff WHERE id=?", (c["id"],)).fetchone()["name"]}
+            note = (f"Suggested cover: {c['name']} ({'this ward' if c['same_ward'] else 'float from ' + c['home_ward']}). {p['why']}"
+                    if c else f"No suitable nurse is free. {p['why'] or 'Book agency cover.'}")
+            db.ai_note(con, self.key, gid, note)
+        return len(picks)
 
 
 # ------------------------------------------------------------------ inventory
@@ -209,10 +268,12 @@ class InventoryAgent:
     name = "Supplies"
     summary = "Watches stock levels and raises purchase orders below the reorder point"
     APPROVAL_LIMIT = 50000
+    ai_role = "Compares this week's use with last week's and flags unusual use or wastage on items being reordered. Rules still place every order"
 
     def run(self, con):
         low = con.execute("SELECT * FROM inventory WHERE on_hand < reorder_level").fetchall()
         auto = held = 0
+        po_exc = {}
         for it in low:
             open_po = con.execute("SELECT id FROM purchase_orders WHERE item_id=? AND status IN ('pending approval','ordered')",
                                   (it["id"],)).fetchone()
@@ -224,9 +285,9 @@ class InventoryAgent:
             cur = write(con, self.key, "INSERT INTO purchase_orders (item_id, qty, total, status, created_by, created_at) "
                                        "VALUES (?,?,?,?,?,?)", (it["id"], it["reorder_qty"], total, status, self.key, iso(now())))
             if needs_ok:
-                why = "controlled drug" if it["controlled"] else f"over the {money(self.APPROVAL_LIMIT)} auto-approve limit"
-                raise_exception(con, self.key, "po_approval", f"Approve order: {it['reorder_qty']} × {it['item']}",
-                                f"{money(total)} from {it['supplier']}. Needs sign-off because it is a {why}. "
+                why = "a controlled drug" if it["controlled"] else f"over the {money(self.APPROVAL_LIMIT)} auto-approve limit"
+                po_exc[it["id"]] = raise_exception(con, self.key, "po_approval", f"Approve order: {it['reorder_qty']} × {it['item']}",
+                                f"{money(total)} from {it['supplier']}. Needs sign-off because it is {why}. "
                                 f"On hand {it['on_hand']}, reorder point {it['reorder_level']}.",
                                 {"type": "po", "po_id": cur.lastrowid})
                 held += 1
@@ -234,7 +295,42 @@ class InventoryAgent:
                 auto += 1
             log(con, self.key, "ordered" if not needs_ok else "drafted", "purchase_orders", cur.lastrowid,
                 f"{it['reorder_qty']} × {it['item']} ({money(total)})")
-        return f"{auto} orders placed, {held} waiting for approval"
+        noted = self._review(con, po_exc)
+        return f"{auto} orders placed, {held} waiting for approval" + (f", {noted} unusual-use notes from AI" if noted else "")
+
+    def _review(self, con, po_exc):
+        """Rules pick items whose use jumped; the AI explains each in a sentence for the manager."""
+        if not ai.enabled():
+            return 0
+        wk1 = (now() - timedelta(days=7)).strftime("%Y-%m-%d %H:%M")
+        wk2 = (now() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M")
+        items, ids = [], {}
+        for it in con.execute("SELECT * FROM inventory WHERE on_hand IS NOT NULL"):
+            last = -(con.execute("SELECT COALESCE(SUM(delta),0) FROM stock_moves WHERE item_id=? AND delta<0 AND ts>=?", (it["id"], wk1)).fetchone()[0])
+            before = -(con.execute("SELECT COALESCE(SUM(delta),0) FROM stock_moves WHERE item_id=? AND delta<0 AND ts>=? AND ts<?",
+                                   (it["id"], wk2, wk1)).fetchone()[0])
+            jump = before and last >= 1.5 * before and last - before >= 5
+            if not (jump or it["id"] in po_exc):
+                continue
+            daily = last / 7 if last else 0
+            items.append({"id": it["id"], "item": it["item"], "unit": it["unit"], "used_last_7_days": last, "used_7_days_before": before,
+                          "on_hand": it["on_hand"], "reorder_point": it["reorder_level"], "usual_order_qty": it["reorder_qty"],
+                          "days_left": round(it["on_hand"] / daily, 1) if daily else None})
+            ids[it["id"]] = (jump, it)
+        notes = ai.supply_review(items[:15])
+        n = 0
+        for iid, note in notes.items():
+            jump, it = ids.get(iid, (False, None))
+            if not it:
+                continue
+            eid = po_exc.get(iid)
+            if jump and not eid:
+                eid = raise_exception(con, self.key, "unusual_use", f"Unusual use: {it['item']}",
+                                      "Use this week is at least 1.5 times last week. Check for wastage or a change on a ward.", {"type": "ack"})
+            if eid:
+                db.ai_note(con, self.key, eid, note)
+                n += 1
+        return n
 
 
 # ------------------------------------------------------------------ billing

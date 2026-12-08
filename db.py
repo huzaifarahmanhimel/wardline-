@@ -326,6 +326,18 @@ def ensure_chat(con):
         con.execute("ALTER TABLE messages ADD COLUMN channel TEXT DEFAULT 'sms'")
 
 
+def ensure_ai_notes(con):
+    """Advice the AI wrote for a queued item, shown apart from the rule-based detail."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(exceptions)")}
+    if "ai_note" not in cols:
+        con.execute("ALTER TABLE exceptions ADD COLUMN ai_note TEXT")
+
+
+def ai_note(con, agent, exc_id, note):
+    if exc_id and note:
+        write(con, agent, "UPDATE exceptions SET ai_note=? WHERE id=?", (note, exc_id))
+
+
 def ensure_stock_moves(con):
     """Every change to on_hand is recorded by a trigger, so usage rates and history need no extra code at each call site."""
     con.execute("CREATE TABLE IF NOT EXISTS stock_moves (id INTEGER PRIMARY KEY, item_id INTEGER, delta INTEGER, balance INTEGER, ts TEXT)")
@@ -552,6 +564,7 @@ def seed(con, rng=None):
     # inventory: the full product and service catalogue, then what patients have already used
     ensure_catalog(con)
     ensure_stock_moves(con)
+    ensure_ai_notes(con)
     ensure_appointments(con, demo=True)
     ensure_chat(con)
     ensure_packages(con)
@@ -584,6 +597,7 @@ def init(reset=False):
         ensure_packages(con)
         ensure_beds(con)
         ensure_stock_moves(con)
+        ensure_ai_notes(con)
         ensure_appointments(con)
         ensure_chat(con)
         con.commit()

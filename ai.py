@@ -129,6 +129,73 @@ def billing_note(facts):
     return str(out["note"]).strip() if out and out.get("note") else None
 
 
+# ------------------------------------------------------------------ 3b. bed, staffing and supplies advisers
+# Each gets facts computed from the database and returns short advice for the "Needs a person" queue.
+# Nothing the AI says is written to beds, rosters or orders. A wrong pick is rejected by the checks below.
+
+def _batch(prompt, cases, max_tokens=600):
+    if not cases:
+        return {}
+    out = _chat(prompt, json.dumps(cases, ensure_ascii=False), max_tokens=max_tokens)
+    res = {}
+    for x in (out or {}).get("items", []) if isinstance(out, dict) else []:
+        try:
+            res[int(x["id"])] = x
+        except (TypeError, KeyError, ValueError):
+            pass
+    return res
+
+
+BED_PROMPT = """You help a hospital bed manager in Bangladesh. Each case is a patient waiting for a bed on a full ward.
+You get facts only: beds being cleaned on that ward, patients due to go home today or tomorrow, free beds on other wards.
+For each case write ONE short practical sentence (max 30 words) on the fastest admin way to free a bed:
+chase a cleaning, prepare a due discharge, or consider another ward's bed with the doctor's agreement.
+Never judge how sick a patient is, never give medical advice, never invent beds or names that are not in the facts.
+Reply as JSON: {"items": [{"id": <case id>, "note": "..."}]}"""
+
+
+def bed_advice(cases):
+    return {k: str(v.get("note", "")).strip()[:300] for k, v in _batch(BED_PROMPT, cases).items() if v.get("note")}
+
+
+COVER_PROMPT = """You help a hospital nurse manager in Bangladesh fill uncovered shifts.
+Each gap lists candidate nurses who are free that day, with: home ward, shifts this week vs their limit, and whether
+they worked the night before. Pick the ONE best candidate per gap: same ward first, then fewest shifts, never someone
+coming off a night shift for a day shift. If none is suitable, set "staff_id" to null and suggest agency cover.
+Only use staff ids that appear in that gap's candidates, and never the same nurse for two gaps on the same day.
+Reply as JSON: {"items": [{"id": <gap id>, "staff_id": <id or null>, "why": "<max 20 words>"}]}"""
+
+
+def cover_advice(gaps):
+    res = {}
+    for gid, v in _batch(COVER_PROMPT, gaps, max_tokens=700).items():
+        ids = {c["id"] for g in gaps if g["id"] == gid for c in g["candidates"]}
+        sid = v.get("staff_id")
+        try:
+            sid = int(sid) if sid is not None else None
+        except (TypeError, ValueError):
+            sid = None
+        if sid is not None and sid not in ids:
+            continue  # the model picked someone who isn't free: ignore it
+        day = next(g["day"] for g in gaps if g["id"] == gid)
+        if sid is not None and any(r["staff_id"] == sid and r["day"] == day for r in res.values()):
+            continue  # already suggested for another gap that day
+        res[gid] = {"staff_id": sid, "why": str(v.get("why", "")).strip()[:200], "day": day}
+    return res
+
+
+SUPPLY_PROMPT = """You review hospital stock for a supplies manager in Bangladesh. Each item has: units used in the last 7 days,
+units used in the 7 days before, stock on hand, reorder point and days of stock left at the current rate.
+For each item write ONE short sentence (max 30 words): is the use normal, rising or unusually high, and what the
+manager should check (for example wastage, a ward using more than usual, or ordering more than the usual quantity).
+Use only the numbers given. Never give medical advice.
+Reply as JSON: {"items": [{"id": <item id>, "note": "..."}]}"""
+
+
+def supply_review(items):
+    return {k: str(v.get("note", "")).strip()[:300] for k, v in _batch(SUPPLY_PROMPT, items).items() if v.get("note")}
+
+
 # ------------------------------------------------------------------ 4. voice assistant
 
 STT_URL = os.environ.get("AI_BASE_URL", "https://api.groq.com/openai/v1") + "/audio/transcriptions"
