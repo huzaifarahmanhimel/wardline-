@@ -1758,9 +1758,20 @@ def voice_ask():
 
 # ------------------------------------------------------------------ patient chatbot: web chat page and Telegram
 
+def site_url():
+    """The public address patients can open (production on Vercel, else this request's host)."""
+    prod = (os.environ.get("TELEGRAM_PUBLIC_URL") or os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or "").strip().rstrip("/")
+    if prod:
+        return prod if prod.startswith("http") else "https://" + prod
+    try:
+        return request.host_url.rstrip("/")
+    except RuntimeError:
+        return ""
+
+
 def bot_run(con, channel, ext_id, text):
     import bot
-    return bot.run(con, channel, ext_id, text, HOSPITAL,
+    return bot.run(con, channel, ext_id, text, dict(HOSPITAL, site=site_url()),
                    lambda c, who, pid, sid, note, quiet=False: book_exact_slot(c, who, pid, sid, note, quiet=quiet),
                    lambda c, who, aid, sid: move_appointment(c, who, aid, sid, notify=False))
 

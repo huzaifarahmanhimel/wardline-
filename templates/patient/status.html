@@ -31,7 +31,7 @@
 </section>
 
 {% if bot and d.state in ('booked','here') %}
-<a class="pub-tg" href="https://t.me/{{ bot }}" target="_blank" rel="noopener">{{ 'টেলিগ্রামে আপডেট পেতে চাইলে এখানে চাপুন, তারপর আপনার মোবাইল নম্বর পাঠান' if B else 'Get updates on Telegram: tap here, then send your mobile number' }}</a>
+<a class="pub-tg" href="https://t.me/{{ bot }}?start={{ code }}" target="_blank" rel="noopener"><b>{{ 'টেলিগ্রামে আপডেট পান' if B else 'Get updates on Telegram' }}</b><span>{{ 'চাপুন, তারপর টেলিগ্রামে "Start" চাপুন। পালা কাছে এলে মেসেজ পাবেন।' if B else 'Tap, then press "Start" in Telegram. You will get a message when your turn is close.' }}</span></a>
 {% endif %}
 
 {% if d.can_cancel %}

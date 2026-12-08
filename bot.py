@@ -188,6 +188,10 @@ class Bot:
                 self.nurse(text, urgent=True)
             return self.finish()
 
+        m = re.match(r"^/start\s+([A-Fa-f0-9]{6})$", text)
+        if m:
+            return self.from_ticket(m.group(1).upper())
+
         if not self.s["patient_id"]:
             return self.identify(text, step)
 
@@ -214,6 +218,30 @@ class Bot:
     def finish(self):
         self.d["lang"] = self.lang
         return self.out
+
+    def ticket(self, code):
+        site = self.hospital.get("site") or ""
+        return f"{site}/s/{code}" if site else f"/s/{code}"
+
+    def from_ticket(self, code):
+        """Opened from a booking's ticket page: link this chat to that patient, then show the live serial."""
+        a = self.con.execute("SELECT * FROM appointments WHERE code=?", (code,)).fetchone()
+        if not a:
+            self.say("এই বুকিং কোডটা পাইনি। আপনার মোবাইল নম্বর লিখুন।", "I couldn't find that booking code. Please type your mobile number.", contact=True)
+            self.step("ask_id")
+            return self.finish()
+        if self.s["patient_id"] and self.s["patient_id"] != a["patient_id"]:
+            self.say("এই চ্যাট অন্য একজন রোগীর সাথে যুক্ত। সমস্যা হলে হাসপাতালে ফোন করুন।",
+                     "This chat is already linked to a different patient. Please call the hospital if this is a mistake.")
+            return self.finish()
+        db.write(self.con, "comms", "UPDATE chat_sessions SET patient_id=? WHERE id=?", (a["patient_id"], self.s["id"]))
+        self.s = dict(self.s)
+        self.s["patient_id"] = a["patient_id"]
+        self.step("idle")
+        p = self.patient()
+        self.say(f"স্বাগতম, {p['name']}। এই চ্যাটে এখন থেকে আপনার সিরিয়ালের আপডেট পাবেন: কখন আসতে হবে, আর কখন আপনার পালা।",
+                 f"Welcome, {p['name']}. From now on you'll get your serial updates here: when to come in, and when it's your turn.")
+        return self.understand("amar serial kobe")
 
     # ---------- who is this
     def identify(self, text, step):
@@ -531,8 +559,17 @@ class Bot:
                                f"Reason: {self.d.get('reason') or 'not given'}. Check their ID and details when they arrive.", {"type": "ack"})
             self.d["new"] = False
         self.step("idle")
-        self.say(f"বুকিং কনফার্ম। {self.when(s['start'], 'bn')}, {s['prov']} ({s['clinic']}), রুম {s['room']}।\nMRN: {bn(p['mrn'])}। ১৫ মিনিট আগে আসবেন, সাথে জাতীয় পরিচয়পত্র আনবেন। আগের দিন রিমাইন্ডার পাবেন।",
-                 f"Booked. {self.when(s['start'], 'en')} with {s['prov']} ({s['clinic']}), room {s['room']}.\nMRN: {p['mrn']}. Please come 15 minutes early with your national ID. You'll get a reminder the day before.")
+        import secrets
+        code = secrets.token_hex(3).upper()
+        db.write(self.con, "scheduling", "UPDATE appointments SET code=? WHERE id=?", (code, aid))
+        serial = self.con.execute("SELECT COUNT(*) FROM appointments WHERE provider_id=? AND date(start)=date(?) AND status!='cancelled' "
+                                  "AND (start<? OR (start=? AND id<=?))", (s["provider_id"], s["start"], s["start"], s["start"], aid)).fetchone()[0]
+        self.say(f"বুকিং কনফার্ম। {self.when(s['start'], 'bn')}, {s['prov']} ({s['clinic']}), রুম {s['room']}।\n"
+                 f"সিরিয়াল নম্বর: {bn(serial)}। বুকিং কোড: {code}। MRN: {bn(p['mrn'])}।\n"
+                 f"আপনার টিকেট ও লাইভ সিরিয়াল: {self.ticket(code)}\n১৫ মিনিট আগে আসবেন, সাথে জাতীয় পরিচয়পত্র আনবেন। পালা কাছে এলে এখানে জানিয়ে দেবো।",
+                 f"Booked. {self.when(s['start'], 'en')} with {s['prov']} ({s['clinic']}), room {s['room']}.\n"
+                 f"Serial number: {serial}. Booking code: {code}. MRN: {p['mrn']}.\n"
+                 f"Your ticket and live serial: {self.ticket(code)}\nPlease come 15 minutes early with your national ID. I'll message you here when your turn is close.")
         return self.finish()
 
     def do_cancel(self):

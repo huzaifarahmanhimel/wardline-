@@ -113,3 +113,6 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
   .tk-top, .tk-info, .tk-live { padding-left: 20px; padding-right: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.pub-tg b { display: block; font-weight: 600; }
+.pub-tg span { display: block; font-size: 14px; opacity: .85; margin-top: 2px; }
+.pub-tg.row { margin: 0 0 12px; }

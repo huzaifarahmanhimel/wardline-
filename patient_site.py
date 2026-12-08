@@ -79,7 +79,8 @@ def book():
     if need:
         pick = A().AGENTS["scheduling"].suggest(con, need)
     con.close()
-    return render_template("patient/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL,
+    bot = A().tg_bot_name() if A().tg_token() else None
+    return render_template("patient/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL, bot=bot,
                            relday=relday, fmt_time=fmt_time, clinic_bn=CLINIC_BN)
 
 

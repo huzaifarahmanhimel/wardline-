@@ -113,6 +113,9 @@ The patient side lives in the same project, at public pages that need no login (
 - After booking, `/s/<code>` is the patient's ticket: serial number, booking code, doctor, time and room. On the day it
   shows live how many are ahead and the expected time, updating by itself. The patient can cancel there.
 - `/find` reopens a booking with the code and mobile number.
+- Connected to the Telegram bot both ways: the booking page has a "Book in chat instead" button; a bot booking replies
+  with its serial number, booking code and ticket link; the ticket's "Get updates on Telegram" button opens the bot with
+  the booking code (`t.me/<bot>?start=CODE`), which links that chat to the patient without typing a phone number.
 - Limits: 2 online bookings per number per day, one per doctor per day. Only doctors and free times are shown,
   never other patients. Admin pages still need a login. The Appointments page links to the booking site and shows each online booking's code.
 

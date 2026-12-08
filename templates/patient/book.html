@@ -6,6 +6,9 @@
   <p>{{ 'ডাক্তার বেছে নিন, খালি সময় দেখুন, নাম আর মোবাইল নম্বর দিন। লাইনে দাঁড়াতে হবে না, সিরিয়াল কখন আসবে তাও দেখতে পাবেন।' if B else 'Pick a doctor, choose a free time, and give your name and mobile number. No queue at the counter, and you can see when your turn is coming.' }}</p>
 </section>
 
+{% if bot %}
+<a class="pub-tg row" href="https://t.me/{{ bot }}" target="_blank" rel="noopener"><b>{{ 'টেলিগ্রাম ব্যবহার করেন? চ্যাটে সিরিয়াল নিন' if B else 'Use Telegram? Book in chat instead' }}</b><span>{{ 'বাংলায় কথা বলে বুক করুন, পালা কাছে এলে মেসেজ পাবেন।' if B else 'Book by chatting in Bangla or English, and get a message when your turn is close.' }}</span></a>
+{% endif %}
 <form class="pub-need" method="get" action="{{ url_for('public.book') }}">
   <label for="need">{{ 'কোন ডাক্তার দেখাবেন বুঝতে পারছেন না? সমস্যাটা এক লাইনে লিখুন' if B else "Not sure which doctor? Describe the problem in one line" }}</label>
   <div class="pub-row">
