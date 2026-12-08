@@ -1657,7 +1657,7 @@ def voice_ask():
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
     FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds",
-            "appointments_today", "briefing"}
+            "appointments_today", "briefing", "patient_info"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:

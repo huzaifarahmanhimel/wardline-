@@ -27,11 +27,23 @@ def when(s, B):
 
 # ------------------------------------------------------------------ finding things by what was said
 
+MRN_RE = re.compile(r"(?<!\d)(2\d{5})(?!\d)")
+
+
+def mrn_in(text):
+    """A patient's unique number (MRN), like 204177, spoken in English or Bangla digits."""
+    m = MRN_RE.search(str(text or "").translate(EN))
+    return m.group(1) if m else None
+
+
 def toks(name):
     return [t for t in re.findall(r"[a-zA-Z]+", name or "") if len(t) > 1 and t.lower() not in ("dr", "the", "ke", "er", "of", "for")]
 
 
 def like(con, sql, name, extra=()):
+    mrn = mrn_in(name)
+    if mrn:
+        return con.execute(sql.replace("{where}", "p.mrn = ?"), [mrn] + list(extra)).fetchall()
     t = toks(name)
     if not t:
         return []
@@ -94,6 +106,10 @@ def which(r, rows, B, label, query):
     return r
 
 
+def has_who(name):
+    return bool(toks(name) or mrn_in(name))
+
+
 def no_name(r, B, what_bn, what_en):
     return say(r, B, f"কার নাম? যেমন: {what_bn}", f"Whose name? Try: {what_en}")
 
@@ -102,7 +118,7 @@ def no_name(r, B, what_bn, what_en):
 
 def p_visit(kind):
     def f(con, a, r, B, H):
-        if not toks(a.get("name")):
+        if not has_who(a.get("name")):
             return no_name(r, B, "Fahim er appointment cancel koro", "cancel Fahim Chowdhury's appointment")
         rows = like(con, "SELECT ap.id, ap.start, ap.provider_id, p.name, pr.name prov FROM appointments ap JOIN patients p ON p.id=ap.patient_id "
                          "JOIN providers pr ON pr.id=ap.provider_id WHERE {where} AND ap.status='booked' AND date(ap.start)>=? ORDER BY ap.start",
@@ -150,7 +166,7 @@ def p_assign_bed(con, a, r, B, H):
     if bed["status"] != "available":
         st = {"occupied": ("ভর্তি আছে", "occupied"), "cleaning": ("পরিষ্কার হচ্ছে", "being cleaned"), "blocked": ("বন্ধ", "out of service")}[bed["status"]]
         return say(r, B, f"বেড {label} এখন {st[0]}।", f"Bed {label} is {st[1]}.", H["url_for"]("beds"))
-    if not toks(a.get("name")):
+    if not has_who(a.get("name")):
         return no_name(r, B, f"Rahima ke {label} e dao", f"put Rahima Begum in {label}")
     adm = like(con, "SELECT ad.id, p.name, b.label FROM admissions ad JOIN patients p ON p.id=ad.patient_id JOIN beds b ON b.id=ad.bed_id "
                     "WHERE {where} AND ad.status='admitted'", a["name"])
@@ -188,7 +204,7 @@ def p_bed_state(kind):
 
 
 def p_bed_request(con, a, r, B, H):
-    if not toks(a.get("name")):
+    if not has_who(a.get("name")):
         return no_name(r, B, "Rahima er jonno C ward e bed lagbe", "Rahima Begum needs a bed in ward C")
     rows = like(con, "SELECT p.* FROM patients p WHERE {where}", a["name"])
     if not rows:
@@ -305,7 +321,7 @@ def p_count(con, a, r, B, H):
 # ------------------------------------------------------------------ billing and patients
 
 def p_payment(con, a, r, B, H):
-    if not toks(a.get("name")):
+    if not has_who(a.get("name")):
         return no_name(r, B, "Sadia Roy 2000 taka bkash e dise", "Sadia Roy paid 2000 taka by bKash")
     rows = like(con, "SELECT p.* FROM patients p WHERE {where}", a["name"])
     if len(rows) > 1:
@@ -436,7 +452,27 @@ def p_help(con, a, r, B, H):
     return say(r, B, HELP_BN, HELP_EN)
 
 
+def p_patient_info(con, a, r, B, H):
+    rows = like(con, "SELECT p.* FROM patients p WHERE {where}", a.get("name"))
+    if not rows:
+        return say(r, B, f"{a.get('name')} নম্বরে কোনো রোগী নেই।", f"No patient has the number {a.get('name')}.", H["url_for"]("patients"))
+    if len(rows) > 1:
+        return which(r, rows, B, lambda x: x["mrn"], lambda x: x["mrn"])
+    p = rows[0]
+    bed = con.execute("SELECT b.label FROM admissions ad JOIN beds b ON b.id=ad.bed_id WHERE ad.patient_id=? AND ad.status='admitted'", (p["id"],)).fetchone()
+    ap = con.execute("SELECT ap.start, pr.name prov FROM appointments ap JOIN providers pr ON pr.id=ap.provider_id WHERE ap.patient_id=? AND ap.status='booked' "
+                     "AND ap.start>=? ORDER BY ap.start LIMIT 1", (p["id"], iso(now() - timedelta(hours=2)))).fetchone()
+    due = sum(b["balance"] for b in (H["bill_detail"](con, x["id"]) for x in con.execute("SELECT id FROM claims WHERE patient_id=?", (p["id"],))) if b)
+    where_bn = f"বেড {bed['label']} এ ভর্তি" if bed else (f"{when(ap['start'], True)} এ {ap['prov']} এর কাছে অ্যাপয়েন্টমেন্ট" if ap else "এখন ভর্তি নেই, কোনো অ্যাপয়েন্টমেন্টও নেই")
+    where_en = f"in bed {bed['label']}" if bed else (f"booked with {ap['prov']} on {when(ap['start'], False)}" if ap else "not admitted and has no upcoming visit")
+    r["link"] = H["url_for"]("patient", pid=p["id"])
+    r["ask"] = [[x, x] for x in ([f"{p['mrn']} er bill koto", f"{p['mrn']} er profile kholo"] if B else [f"What is {p['mrn']}'s bill", f"Open the profile of {p['mrn']}"])]
+    return say(r, B, f"{bn(p['mrn'])}: {p['name']}, {where_bn}। বাকি {tk(due, True)}। কভার: {p['payer'] or 'নিজে পরিশোধ'}।",
+               f"{p['mrn']} is {p['name']}, {where_en}. Owes {tk(due, False)}. Cover: {p['payer'] or 'self-pay'}.", r["link"])
+
+
 PROPOSE = {
+    "patient_info": p_patient_info,
     "cancel_visit": p_visit("cancel_visit"), "no_show": p_visit("no_show"), "move_visit": p_visit("move_visit"), "missed_all": p_missed_all,
     "assign_bed": p_assign_bed, "bed_clean": p_bed_state("bed_clean"), "bed_service": p_bed_state("bed_service"), "bed_request": p_bed_request,
     "set_shift": p_set_shift, "fill_gap": p_fill_gap,

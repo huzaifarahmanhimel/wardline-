@@ -95,6 +95,8 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 | Messages | "reply to Fahim that your report is ready", "mark Fahim handled", "take over Fahim's chat" |
 | Needs a person | "ki ki decision baki?", "approve number 2", "reject number 1" |
 
+- Any patient can be named by their unique number (MRN) instead of their name: say just "204177" for
+  where they are, what they owe and their cover, or "204177 er bill koto", "204177 300 taka bkash e dise".
 - Nothing changes until you say or tap yes. Taking money and approving decisions or orders need a
   tap on Yes; a spoken yes is refused, on the screen and again on the server.
 - A reply to a patient is read back word for word before it is sent.

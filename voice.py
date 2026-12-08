@@ -82,6 +82,9 @@ FILLER = r"\b(ke|k|er|ta|take|please|plz|koro|kore|dao|din|the|a|patient|now|ekh
 
 
 def name_from(text, words):
+    from voice_actions import mrn_in
+    if mrn_in(text):
+        return mrn_in(text)
     t = re.sub(r"\b(?:" + words + r")\b", " ", text, flags=re.I)
     t = re.sub(FILLER, " ", t, flags=re.I)
     t = re.sub(r"[^A-Za-z\s]", " ", t)
@@ -191,6 +194,11 @@ def more_actions(t, text, out):
         return out("stock_count", item=re.sub(r"(count|counted|gune|gona|shelf|e|ache|we|there|are|\d+|box|boxes)", " ", T), count=_num(t))
     if re.search(r"(taka|টাকা|paid|payment|joma|জমা|bkash|বিকাশ|nagad|নগদ|\bcash\b|ক্যাশ)", t) and _num(t):
         method = "bkash" if re.search(r"(bkash|বিকাশ)", t) else "nagad" if re.search(r"(nagad|নগদ)", t) else "card" if re.search(r"\bcard\b|কার্ড", t) else "cash"
+        from voice_actions import mrn_in as _m
+        if _m(t):   # amount is the number that isn't the MRN
+            nums = [int(x.replace(",", "")) for x in re.findall(r"\d[\d,]*", T) if x.replace(",", "") != _m(t)]
+            if nums:
+                return out("take_payment", name=_m(t), amount=nums[0], method=method)
         return out("take_payment", name=name_from(re.sub(r"\d[\d,]*", " ", text), r"(taka|paid|payment|joma|dise|diyeche|bkash|nagad|cash|card|by|e|of|tk)"),
                    amount=_num(t), method=method)
     if re.search(r"(print|প্রিন্ট)", t) and re.search(r"(bill|বিল|receipt)", t):
@@ -215,6 +223,9 @@ def more_actions(t, text, out):
 def _rule_parse(text, is_clinical, page, lang):
     t = " " + text.lower().strip() + " "
     out = lambda c, **a: {"command": c, "args": a, "lang": lang}
+    from voice_actions import mrn_in
+    if mrn_in(text) and len(re.sub(r"(?i)\b(mrn|id|patient|rogi|number|nombor|ke|kon|who|is|er|info|details|ta|dekhao|show)\b|[\d০-৯\s?।.]|রোগী|কে|কোন", "", text)) == 0:
+        return out("patient_info", name=mrn_in(text))
     more = more_actions(t, text, out)
     if more:
         return more
@@ -278,6 +289,9 @@ def _rule_parse(text, is_clinical, page, lang):
     if re.search(r"(bill|বিল)", t):
         m = re.search(r"([a-z]+(?:\s+[a-z]+)?)\s*(?:er|এর|'s)?\s*(?:bill|বিল)", t)
         name = m.group(1).strip() if m else ""
+        from voice_actions import mrn_in as _m
+        if _m(text):
+            return out("patient_bill", name=_m(text))
         return out("patient_bill", name=re.sub(r"\b(er|the|of|what|is)\b", "", name).strip())
     if re.search(r"(message|মেসেজ|reply|রিপ্লাই)", t):
         return out("messages_pending")
@@ -390,15 +404,22 @@ def answer(con, cmd, H):
         return r
 
     if c == "patient_bill":
+        from voice_actions import mrn_in
         name = (a.get("name") or "").strip().title()
         toks = [t for t in re.findall(r"[a-zA-Z]+", name) if len(t) > 1]
-        if not toks:
+        if mrn_in(name):
+            name = mrn_in(name)
+        if not toks and not mrn_in(name):
             r["text"] = "কোন রোগীর বিল? নাম বলুন, যেমন: সাদিয়া রয় এর বিল কত?" if B else "Whose bill? Say a name, like: what is Sadia Roy's bill?"
             return r
-        sql = "SELECT * FROM patients WHERE " + " AND ".join("name LIKE ?" for _ in toks)
-        found = con.execute(sql, [f"%{t}%" for t in toks]).fetchall()
+        if mrn_in(name):
+            found = con.execute("SELECT * FROM patients WHERE mrn=?", (name,)).fetchall()
+        else:
+            sql = "SELECT * FROM patients WHERE " + " AND ".join("name LIKE ?" for _ in toks)
+            found = con.execute(sql, [f"%{t}%" for t in toks]).fetchall()
         if not found:
-            r["text"] = f"{name} নামে কোনো রোগী পাইনি।" if B else f"I couldn't find a patient called {name}."
+            r["text"] = (f"{name} নম্বরে কোনো রোগী নেই।" if B else f"No patient has the number {name}.") if mrn_in(name) else \
+                (f"{name} নামে কোনো রোগী পাইনি।" if B else f"I couldn't find a patient called {name}.")
             r["link"] = H["url_for"]("patients")
             return r
         if len(found) > 1:
@@ -536,6 +557,9 @@ def answer(con, cmd, H):
 # ------------------------------------------------------------------ actions: propose first, run only after a yes
 
 def find_people(con, name, sql_extra="", params=()):
+    from voice_actions import mrn_in
+    if mrn_in(name):
+        return con.execute(sql_extra.format(where="p.mrn = ?"), [mrn_in(name)] + list(params)).fetchall()
     toks = [t for t in re.findall(r"[a-zA-Z]+", name or "") if len(t) > 1]
     if not toks:
         return []
