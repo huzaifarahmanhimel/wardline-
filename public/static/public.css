@@ -116,3 +116,38 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
 .pub-tg b { display: block; font-weight: 600; }
 .pub-tg span { display: block; font-size: 14px; opacity: .85; margin-top: 2px; }
 .pub-tg.row { margin: 0 0 12px; }
+
+/* Telegram card */
+.tg-card { display: flex; align-items: center; gap: 16px; margin-top: 16px; padding: 16px 16px 16px 18px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line); color: var(--text); text-decoration: none;
+  box-shadow: 0 1px 2px rgba(40, 34, 24, .04); transition: border-color .15s, box-shadow .15s; }
+.tg-card:hover { border-color: rgba(34, 158, 217, .45); box-shadow: 0 4px 16px rgba(34, 158, 217, .10); }
+.tg-card:focus-visible { outline: 2px solid #229ED9; outline-offset: 2px; }
+.tg-card.top { margin: 0 0 16px; }
+.tg-ic { width: 44px; height: 44px; border-radius: 50%; background: #229ED9; display: grid; place-items: center; flex: none; }
+.tg-ic svg { width: 22px; height: 22px; fill: #fff; margin-left: -2px; }
+.tg-txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.tg-txt b { font-weight: 600; font-size: 16px; }
+.tg-txt span { font-size: 14px; color: var(--text-2); }
+.tg-cta { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 40px; padding: 0 16px; border-radius: 999px;
+  background: #229ED9; color: #fff; font-weight: 500; font-size: 14px; white-space: nowrap; transition: background .15s; }
+.tg-card:hover .tg-cta { background: #1b8bc0; }
+.tg-cta svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ticket actions */
+.tk-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+.tk-actions form { margin: 0; }
+.pub-btn.ghost { display: inline-flex; align-items: center; background: transparent; color: var(--accent); border: 1px solid rgba(31, 111, 92, .35);
+  text-decoration: none; height: 44px; }
+.pub-btn.ghost:hover { background: var(--accent-soft); }
+.pub-link { color: var(--muted); text-decoration: none; font-size: 15px; }
+.pub-link:hover { color: var(--bad); text-decoration: underline; }
+
+@media (max-width: 560px) {
+  .tg-card { flex-wrap: wrap; padding: 16px; }
+  .tg-txt { flex-basis: calc(100% - 60px); }
+  .tg-cta { width: 100%; justify-content: center; height: 44px; }
+  .tk-actions { flex-direction: column-reverse; align-items: stretch; }
+  .tk-actions .pub-btn.ghost { justify-content: center; }
+  .tk-actions .pub-link { width: 100%; }
+}
