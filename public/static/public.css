@@ -165,3 +165,46 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
   .tk-tg .tg-txt { flex-basis: calc(100% - 56px); }
   .tk-tg .tg-cta { width: 100%; justify-content: center; height: 44px; }
 }
+
+/* floating Telegram chat */
+.tgw { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+.tgw-btn { position: relative; width: 60px; height: 60px; border-radius: 50%; border: 0; background: #229ED9; cursor: pointer;
+  display: grid; place-items: center; box-shadow: 0 6px 20px rgba(34, 158, 217, .35), 0 2px 6px rgba(0,0,0,.12); transition: transform .15s, background .15s; }
+.tgw-btn:hover { background: #1b8bc0; }
+.tgw-btn:active { transform: scale(.96); }
+.tgw-btn:focus-visible { outline: 3px solid #23201b; outline-offset: 3px; }
+.tgw-btn svg { width: 28px; height: 28px; fill: #fff; margin-left: -3px; }
+.tgw-badge { position: absolute; top: 2px; right: 2px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #e5484d;
+  color: #fff; font: 600 12px/20px "Inter", sans-serif; border: 2px solid var(--bg); }
+.tgw-panel { width: 340px; max-width: calc(100vw - 40px); background: var(--card); border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
+  box-shadow: 0 16px 48px rgba(40, 34, 24, .18); animation: tgw-in .18s ease-out; }
+.tgw-panel[hidden] { display: none; }
+@keyframes tgw-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.tgw-head { display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 16px; background: #229ED9; color: #fff; }
+.tgw-av { width: 40px; height: 40px; border-radius: 50%; background: #fff; display: grid; place-items: center; flex: none; }
+.tgw-who { flex: 1; min-width: 0; display: grid; }
+.tgw-who b { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tgw-who span { font-size: 13px; opacity: .9; display: flex; align-items: center; gap: 6px; }
+.tgw-dot { width: 8px; height: 8px; border-radius: 50%; background: #7ee2a8; display: inline-block; }
+.tgw-x { width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: #fff; cursor: pointer; display: grid; place-items: center; }
+.tgw-x:hover { background: rgba(255,255,255,.15); }
+.tgw-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.tgw-body { padding: 16px; background: #e7ebe0 radial-gradient(rgba(0,0,0,.035) 1px, transparent 1px) 0 0 / 14px 14px; }
+.tgw-msg { position: relative; max-width: 90%; padding: 10px 12px 18px; background: #fff; border-radius: 4px 14px 14px 14px; font-size: 14px;
+  line-height: 1.5; box-shadow: 0 1px 1px rgba(0,0,0,.08); }
+.tgw-time { position: absolute; right: 10px; bottom: 4px; font-size: 11px; color: var(--muted); }
+.tgw-quick { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-top: 12px; }
+.tgw-quick a { padding: 8px 14px; border-radius: 16px 16px 4px 16px; background: #effdde; border: 1px solid #cfe9b8; color: #2b4a1a;
+  text-decoration: none; font-size: 14px; transition: background .15s; }
+.tgw-quick a:hover { background: #e2f7cc; }
+.tgw-open { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 14px 16px 6px; height: 46px; border-radius: 12px;
+  background: #229ED9; color: #fff; text-decoration: none; font-weight: 500; transition: background .15s; }
+.tgw-open:hover { background: #1b8bc0; }
+.tgw-open svg { width: 18px; height: 18px; fill: #fff; }
+.tgw-note { margin: 0 16px 14px; text-align: center; font-size: 12px; color: var(--muted); }
+.pub-main { padding-bottom: 96px; }
+@media (max-width: 560px) {
+  .tgw { right: 16px; bottom: 16px; }
+  .tgw-panel { width: calc(100vw - 32px); }
+}
+@media (prefers-reduced-motion: reduce) { .tgw-panel { animation: none; } }

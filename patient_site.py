@@ -19,6 +19,14 @@ CLINIC_BN = {"Internal medicine": "মেডিসিন", "Orthopaedics": "অ�
              "Cardiology": "হৃদরোগ", "Obstetrics": "গাইনি ও প্রসূতি", "General surgery": "জেনারেল সার্জারি"}
 
 
+@bp.context_processor
+def _bot_name():
+    try:
+        return {"tg_bot": A().tg_bot_name() if A().tg_token() else None}
+    except Exception:
+        return {"tg_bot": None}
+
+
 def A():
     """The main app module, whatever name it was loaded under."""
     return sys.modules.get("app") or sys.modules["__main__"]

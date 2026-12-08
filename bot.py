@@ -191,6 +191,18 @@ class Bot:
         m = re.match(r"^/start\s+([A-Fa-f0-9]{6})$", text)
         if m:
             return self.from_ticket(m.group(1).upper())
+        m = re.match(r"^/start\s+(book|mine|hours)$", text)
+        if m:   # from the website's chat button: go straight to what they tapped
+            text = {"book": "ডাক্তার দেখাতে চাই", "mine": "আমার সিরিয়াল কবে?", "hours": "ভিজিটিং আওয়ার কখন?"}[m.group(1)]
+            if self.s["patient_id"]:
+                self.step("idle")
+                return self.understand(text)
+            self.d["first"] = text
+            self.step("ask_id")
+            self.say(f"আসসালামু আলাইকুম, {self.hospital['name']} এ স্বাগতম। শুরু করতে আপনার মোবাইল নম্বর বা হাসপাতাল কার্ডের ৬ সংখ্যার নম্বর (MRN) লিখুন, অথবা নিচের বাটনে চাপুন।",
+                     f"Welcome to {self.hospital['name']}. To start, type your mobile number or the 6-digit number on your hospital card (MRN), or tap the button below.",
+                     contact=True)
+            return self.finish()
 
         if not self.s["patient_id"]:
             return self.identify(text, step)
