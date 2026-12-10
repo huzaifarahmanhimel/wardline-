@@ -102,6 +102,28 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 - A reply to a patient is read back word for word before it is sent.
 - Every voice question and action is written to the audit log with "by voice".
 
+## Ambulances (/ambulances, patient page /ambulance)
+
+Sends and tracks ambulances; it never judges how ill anyone is. Every patient page tells people in a
+life-threatening emergency to call 999 first. `ambulance.py`.
+
+- **Asking:** patients use `/ambulance` (share location with one tap, or type an address, plus a mobile number), the
+  Telegram bot (say "ambulance", then send location), or staff add a phone-call request (an address, a Google Maps link
+  or "lat, lng"). Limit: 3 requests an hour per number.
+- **Dispatch:** the Ambulances page lists free ambulances nearest first with distance and an ETA for Dhaka traffic.
+  A person picks one and presses Send. Optionally an urgent bed request is added (when the caller is a registered patient).
+- **Driver on Telegram:** each driver links once with their own link (`t.me/<bot>?start=drv_<token>`). A job arrives with
+  the caller's name, phone, address and location, and one button per step: on the way, with the patient, bringing them
+  in, reached the hospital, cleaned and free again. Sharing Live Location moves the ambulance on the patient's map.
+  Staff can press the same steps on the page for drivers not on Telegram.
+- **Patient:** `/a/<code>` shows the step, the ETA, the ambulance and driver (with a call button) and a map, updating
+  by itself. Telegram callers also get a message at each step.
+- **Emergency team:** told on Needs a person the moment an ambulance is sent, with the expected arrival time, and
+  updated when the ambulance reaches the patient and when it sets off for the hospital.
+- **Agent:** chases requests nobody has sent an ambulance to after 3 minutes, and ambulances in cleaning over 40.
+  Stats: free ambulances, open trips, minutes from request to dispatch and to the patient. Voice: "koyta ambulance khali?"
+- Demo fleet: 4 ambulances in Dhaka with demo drivers. Change them in `ambulance.py`, and the hospital's location in `HOSPITAL_AT`.
+
 ## Surge Radar (/surge)
 
 Predicts which departments will come under pressure in the next two weeks (dengue season, cold waves, heat,
@@ -168,7 +190,7 @@ Ask by voice: "ei shoptah e agent ra koto shomoy bachalo?"
 - `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write
 - `agents.py` the six agents plus discharge and exception handling
 - `ai.py` the optional Groq layer and its prompts
-- `surge.py` the Surge Radar; `serial.py` the live serial tracker; `roi.py` the Impact page numbers
+- `ambulance.py` ambulance dispatch; `surge.py` the Surge Radar; `serial.py` the live serial tracker; `roi.py` the Impact page numbers
 - `voice.py` and `voice_actions.py` the voice assistant: understanding, answers, and every action it can propose and run
 - `app.py` Flask routes, including the daily cron route
 - `vercel.json` Vercel settings and the daily agent run

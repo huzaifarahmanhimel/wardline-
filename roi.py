@@ -18,10 +18,11 @@ TASKS = [
     ("roster", "Weekly rosters built", "staffing", 180, "building a 7-day nurse roster by hand"),
     ("orders", "Purchase orders raised", "inventory", 15, "checking stock and writing an order"),
     ("bills", "Bills and insurance claims made", "billing", 20, "adding up charges and filing a claim"),
+    ("ambulance", "Ambulance trips coordinated", "ambulance", 8, "phoning drivers, the caller and the emergency team"),
     ("voice", "Actions done by voice", "voice", 1, "clicks and typing saved per action"),
 ]
 AGENT_NAMES = {"scheduling": "Scheduling", "comms": "Patient messages", "beds": "Bed management", "staffing": "Staffing",
-               "inventory": "Supplies", "billing": "Billing", "voice": "Voice assistant"}
+               "inventory": "Supplies", "billing": "Billing", "voice": "Voice assistant", "ambulance": "Ambulance"}
 DEFAULT_RATE = 150      # ৳ per staff hour (roughly a ৳26,000 monthly salary over 176 hours)
 WEEK_HOURS = 48         # one full-time staff member's week
 
@@ -61,6 +62,7 @@ def counts(con, since):
         "orders": audit("inventory", "ordered", "drafted"),
         "bills": audit("billing", "submitted", "patient invoice"),
         "voice": q("SELECT COUNT(*) FROM audit_log WHERE ts>=? AND detail LIKE '%by voice%'"),
+        "ambulance": q("SELECT COUNT(*) FROM audit_log WHERE ts>=? AND action='dispatched' AND entity='amb_requests'"),
     }
 
 

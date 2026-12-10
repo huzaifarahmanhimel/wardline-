@@ -1,0 +1,61 @@
+{% extends "patient/base.html" %}
+{% block title %}{{ 'অ্যাম্বুলেন্স' if B else 'Ambulance' }}{% endblock %}
+{% block content %}
+<section class="amb-999" role="alert">
+  <div>
+    <b>{{ 'জীবন-মৃত্যুর জরুরি অবস্থায় আগে ৯৯৯ এ কল করুন' if B else 'In a life-threatening emergency, call 999 first' }}</b>
+    <span>{{ 'যেমন অজ্ঞান, শ্বাস নিতে না পারা বা প্রচুর রক্তপাত। তারপর চাইলে এখান থেকেও অ্যাম্বুলেন্স ডাকতে পারেন।' if B else 'For example someone unconscious, not breathing properly, or bleeding heavily. You can still ask for our ambulance here too.' }}</span>
+  </div>
+  <div class="amb-calls">
+    <a class="amb-call red" href="tel:999">{{ '৯৯৯ এ কল' if B else 'Call 999' }}</a>
+    <a class="amb-call" href="tel:{{ hospital.phone|replace(' ', '')|replace('-', '') }}">{{ 'হাসপাতালের ইমার্জেন্সি' if B else 'Hospital emergency' }}</a>
+  </div>
+</section>
+
+<section class="pub-hero">
+  <h1>{{ 'অ্যাম্বুলেন্স ডাকুন' if B else 'Request an ambulance' }}</h1>
+  <p>{{ 'আপনার লোকেশন আর মোবাইল নম্বর দিন। আমাদের টিম সবচেয়ে কাছের খালি অ্যাম্বুলেন্স পাঠাবে, আর আপনি লাইভ দেখতে পাবেন সেটা কোথায় আছে।' if B else "Share where you are and your mobile number. Our team sends the nearest free ambulance, and you can follow it live." }}</p>
+</section>
+
+{% set errs = {'phone': ('সঠিক মোবাইল নম্বর দিন (০১ দিয়ে শুরু, ১১ সংখ্যা)।', 'Enter a valid mobile number (11 digits, starting 01).'),
+  'where': ('লোকেশন শেয়ার করুন অথবা ঠিকানা লিখুন।', 'Share your location or type the address.'),
+  'limit': ('এই নম্বর থেকে অনেকবার অনুরোধ এসেছে। হাসপাতালে সরাসরি ফোন করুন।', 'Too many requests from this number. Please call the hospital directly.')} %}
+{% if err %}<p class="pub-err" role="alert">{{ errs[err][0 if B else 1] }}</p>{% endif %}
+
+<form method="post" class="pub-card amb-form" id="amb">
+  <input type="hidden" name="lat" id="lat" value="{{ f.get('lat', '') }}">
+  <input type="hidden" name="lng" id="lng" value="{{ f.get('lng', '') }}">
+  <div class="amb-loc">
+    <button type="button" class="pub-btn amb-gps" id="gps">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
+      <span id="gpsTxt">{{ 'আমার লোকেশন শেয়ার করুন' if B else 'Share my location' }}</span>
+    </button>
+    <p class="pub-small" id="gpsNote">{{ 'সবচেয়ে দ্রুত হয়। ফোন অনুমতি চাইলে "Allow" চাপুন।' if B else 'This is fastest. Tap "Allow" if your phone asks.' }}</p>
+  </div>
+  <div class="pub-fields">
+    <label class="wide">{{ 'ঠিকানা বা কাছের জায়গা' if B else 'Address or nearby landmark' }}<input name="address" value="{{ f.get('address', '') }}" maxlength="200" placeholder="{{ 'যেমন: বাড়ি ৫, রোড ২, মিরপুর ১০, গোলচত্বরের পাশে' if B else 'e.g. House 5, Road 2, Mirpur 10, near the roundabout' }}"></label>
+    <label>{{ 'মোবাইল নম্বর' if B else 'Mobile number' }}<input name="phone" required inputmode="tel" value="{{ f.get('phone', '') }}" placeholder="01XXXXXXXXX"></label>
+    <label>{{ 'রোগীর নাম (না দিলেও চলবে)' if B else "Patient's name (optional)" }}<input name="name" maxlength="60" value="{{ f.get('name', '') }}"></label>
+    <label class="wide">{{ 'কী হয়েছে? এক লাইনে (না দিলেও চলবে)' if B else 'What happened? One line (optional)' }}<input name="note" maxlength="200" value="{{ f.get('note', '') }}" placeholder="{{ 'যেমন: বাবা মাথা ঘুরে পড়ে গেছেন, ৬৫ বছর' if B else 'e.g. my father fainted, he is 65' }}"></label>
+  </div>
+  <button class="pub-btn big amb-go">{{ 'অ্যাম্বুলেন্স পাঠান' if B else 'Send an ambulance' }}</button>
+  <p class="pub-small">{{ 'আপনার লোকেশন শুধু হাসপাতালের টিম আর অ্যাম্বুলেন্সের ড্রাইভার দেখবেন।' if B else 'Only the hospital team and the ambulance driver see your location.' }}</p>
+</form>
+<script>
+(() => {
+  const btn = document.getElementById('gps'), txt = document.getElementById('gpsTxt'), note = document.getElementById('gpsNote');
+  const done = '{{ "লোকেশন পেয়েছি ✓" if B else "Location shared ✓" }}', fail = '{{ "লোকেশন পাওয়া যায়নি। নিচে ঠিকানা লিখুন।" if B else "Could not get your location. Please type the address below." }}';
+  if (document.getElementById('lat').value) { txt.textContent = done; btn.classList.add('ok'); }
+  btn.addEventListener('click', () => {
+    if (!navigator.geolocation) { note.textContent = fail; return; }
+    txt.textContent = '{{ "খোঁজা হচ্ছে…" if B else "Finding you…" }}';
+    navigator.geolocation.getCurrentPosition(p => {
+      document.getElementById('lat').value = p.coords.latitude.toFixed(6);
+      document.getElementById('lng').value = p.coords.longitude.toFixed(6);
+      txt.textContent = done; btn.classList.add('ok');
+      note.textContent = '{{ "ঠিকানাও লিখে দিলে ড্রাইভারের খুঁজে পেতে সুবিধা হবে।" if B else "Adding the address too helps the driver find you." }}';
+    }, () => { txt.textContent = '{{ "আবার চেষ্টা করুন" if B else "Try again" }}'; note.textContent = fail; }, {enableHighAccuracy: true, timeout: 12000});
+  });
+})();
+</script>
+{% endblock %}

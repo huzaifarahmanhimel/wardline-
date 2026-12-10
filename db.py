@@ -106,7 +106,8 @@ PERMISSIONS = {
     "staffing": {"shifts", "exceptions", "audit_log"},
     "inventory": {"purchase_orders", "exceptions", "audit_log"},
     "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "inventory", "exceptions", "audit_log"},
-    "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients", "serial_alerts"},  # patients: chatbot registration only
+    "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients", "serial_alerts", "amb_requests"},  # patients: chatbot registration only
+    "ambulance": {"ambulances", "amb_requests", "exceptions", "audit_log"},
     "surge": {"surge_alerts", "surge_replies", "doctor_links", "daily_load", "weather_days", "settings", "exceptions", "audit_log"},
     "staff": None,  # humans: unrestricted on admin tables
 }
@@ -581,6 +582,8 @@ def seed(con, rng=None):
     import surge
     surge.ensure(con)
     surge.seed_demo(con)
+    import ambulance
+    ambulance.ensure(con)
     ensure_chat(con)
     ensure_packages(con)
     seed_usage(con, rng)
@@ -618,6 +621,8 @@ def init(reset=False):
         import surge
         surge.ensure(con)
         surge.seed_demo(con)
+        import ambulance
+        ambulance.ensure(con)
         ensure_chat(con)
         con.commit()
     con.close()

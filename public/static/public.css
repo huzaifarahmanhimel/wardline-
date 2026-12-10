@@ -210,3 +210,54 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
 @media (prefers-reduced-motion: reduce) { .tgw-panel { animation: none; } }
 .pub-busy { display: grid; gap: 2px; padding: 12px 16px; margin: 0 0 16px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 15px; }
 .pub-busy span { color: #6e4a1c; font-size: 14px; }
+
+/* ambulance */
+.pub-right { display: flex; align-items: center; gap: 10px; }
+.pub-amb { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 10px; background: var(--bad-soft);
+  color: var(--bad); text-decoration: none; font-weight: 500; font-size: 14px; }
+.pub-amb:hover { background: #f1d4cd; }
+.pub-amb svg, .amb-gps svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.amb-999 { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 16px; padding: 16px 18px;
+  border-radius: 14px; background: var(--bad-soft); color: var(--bad); }
+.amb-999 b { display: block; font-size: 17px; }
+.amb-999 span { display: block; font-size: 14px; color: #7a3328; margin-top: 2px; }
+.amb-calls { display: flex; gap: 8px; flex-wrap: wrap; }
+.amb-call { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 16px; border-radius: 10px; background: #fff;
+  color: var(--bad); border: 1px solid rgba(163, 57, 43, .3); text-decoration: none; font-weight: 600; white-space: nowrap; }
+.amb-call.red { background: var(--bad); color: #fff; border-color: var(--bad); }
+.amb-call.small { height: 34px; font-size: 14px; margin-top: 6px; width: fit-content; }
+.amb-form { margin-top: 8px; }
+.amb-loc { margin-bottom: 16px; }
+.amb-gps { display: inline-flex; align-items: center; gap: 8px; background: var(--text); }
+.amb-gps:hover { background: #000; }
+.amb-gps.ok { background: var(--accent); }
+.amb-go { background: var(--bad); }
+.amb-go:hover { background: #8a2f23; }
+.amb-track { padding: 0; overflow: hidden; }
+.amb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 22px 24px; background: var(--bad); color: #fff; }
+.amb-track[data-status="arrived"] .amb-head, .amb-track[data-status="closed"] .amb-head { background: var(--accent); }
+.amb-track[data-status="cancelled"] .amb-head { background: var(--muted); }
+.amb-head h1 { margin: 4px 0 0; font-size: 26px; color: #fff; }
+.amb-eta { margin: 6px 0 0; font-size: 17px; font-weight: 500; }
+.amb-code { text-align: right; }
+.amb-code b { font-family: "Inter", monospace; font-size: 20px; letter-spacing: .06em; }
+.amb-steps { list-style: none; margin: 0; padding: 18px 24px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; border-bottom: 1px solid var(--line); }
+.amb-steps li { display: grid; gap: 8px; font-size: 12px; color: var(--muted); line-height: 1.3; }
+.amb-steps i { height: 6px; border-radius: 3px; background: var(--raised); }
+.amb-steps li.done i { background: var(--accent); }
+.amb-steps li.now i { background: var(--bad); }
+.amb-steps li.done, .amb-steps li.now { color: var(--text); }
+.amb-crew { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 18px 24px; border-bottom: 1px solid var(--line); }
+.amb-crew > div { display: grid; gap: 2px; }
+.amb-crew .muted { color: var(--muted); font-size: 14px; }
+.amb-map { padding: 16px 24px 0; }
+.amb-map iframe { width: 100%; height: 260px; border: 0; border-radius: 12px; background: var(--raised); }
+.amb-tip { padding: 0 24px 20px; }
+.tgw-quick a.amb-q { background: var(--bad-soft); border-color: rgba(163, 57, 43, .25); color: var(--bad); }
+@media (max-width: 560px) {
+  .pub-amb span { display: none; }
+  .amb-steps { grid-template-columns: repeat(3, 1fr); row-gap: 14px; }
+  .amb-crew { grid-template-columns: 1fr; }
+  .amb-calls, .amb-call { width: 100%; }
+}
+@media (max-width: 420px) { .pub-brand span:last-child { font-size: 14px; line-height: 1.25; } .pub-top { gap: 8px; } }

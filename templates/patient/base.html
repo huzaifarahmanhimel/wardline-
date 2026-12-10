@@ -12,10 +12,13 @@
 <body class="pub">
 <header class="pub-top">
   <a class="pub-brand" href="{{ url_for('public.book') }}"><span class="pub-mark" aria-hidden="true"></span><span>{{ hospital.name }}</span></a>
+  <div class="pub-right">
+  <a class="pub-amb" href="{{ url_for('public.ambulance_request') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 10H6"/><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.28a1 1 0 0 0-.684-.948l-1.923-.641a1 1 0 0 1-.578-.502l-1.539-3.076A1 1 0 0 0 16.382 8H14"/><path d="M8 8v4"/><path d="M9 18h6"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg><span>{{ 'অ্যাম্বুলেন্স' if B else 'Ambulance' }}</span></a>
   <nav class="pub-lang" aria-label="Language">
     <a href="?{{ request.query_string.decode()|replace('lang=en','')|replace('lang=bn','') }}&lang=bn" class="{{ 'on' if B }}">বাংলা</a>
     <a href="?{{ request.query_string.decode()|replace('lang=en','')|replace('lang=bn','') }}&lang=en" class="{{ 'on' if not B }}">English</a>
   </nav>
+  </div>
 </header>
 <main class="pub-main">
 {% block content %}{% endblock %}
@@ -24,7 +27,7 @@
   <p>{{ 'জরুরি অবস্থায় অনলাইনে বুক করবেন না। সরাসরি ইমার্জেন্সিতে আসুন বা ৯৯৯ এ কল করুন।' if B else "In an emergency, don't book online. Come straight to Emergency or call 999." }}</p>
   <p>{{ hospital.address }} · {{ hospital.phone }} · <a href="{{ url_for('public.find') }}">{{ 'আমার বুকিং খুঁজুন' if B else 'Find my booking' }}</a></p>
 </footer>
-{% if tg_bot and request.endpoint != 'public.status' %}
+{% if tg_bot and request.endpoint not in ('public.status', 'public.ambulance_request', 'public.ambulance_track') %}
 <div class="tgw" id="tgw">
   <section class="tgw-panel" id="tgw-panel" role="dialog" aria-label="{{ 'টেলিগ্রামে চ্যাট' if B else 'Chat on Telegram' }}" hidden>
     <header class="tgw-head">
@@ -37,6 +40,7 @@
       <div class="tgw-quick">
         <a href="https://t.me/{{ tg_bot }}?start=book_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'ডাক্তার দেখাতে চাই' if B else 'Book a doctor' }}</a>
         <a href="https://t.me/{{ tg_bot }}?start=mine_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'আমার সিরিয়াল কবে?' if B else 'When is my appointment?' }}</a>
+        <a href="{{ url_for('public.ambulance_request') }}" class="amb-q">{{ '🚑 অ্যাম্বুলেন্স চাই' if B else '🚑 I need an ambulance' }}</a>
         <a href="https://t.me/{{ tg_bot }}?start=hours_{{ 'bn' if B else 'en' }}" target="_blank" rel="noopener">{{ 'ভিজিটিং আওয়ার কখন?' if B else 'Visiting hours?' }}</a>
       </div>
     </div>

@@ -23,6 +23,7 @@
     <nav class="nav">
       <a href="{{ url_for('patients') }}" class="{{ 'on' if here in ('patients', 'patient') }}">{{ ui.icon('user') }}<span class="lbl">Patients</span></a>
       <a href="{{ url_for('schedule') }}" class="{{ 'on' if here == 'schedule' }}">{{ ui.icon('calendar') }}<span class="lbl">Appointments</span></a>
+      <a href="{{ url_for('ambulances') }}" class="{{ 'on' if here == 'ambulances' }}">{{ ui.icon('ambulance') }}<span class="lbl">Ambulances</span>{% if nav_amb %}<span class="count hot">{{ nav_amb }}</span>{% endif %}</a>
       <a href="{{ url_for('beds') }}" class="{{ 'on' if here == 'beds' }}">{{ ui.icon('bed') }}<span class="lbl">Beds</span></a>
       <a href="{{ url_for('staffing') }}" class="{{ 'on' if here == 'staffing' }}">{{ ui.icon('users') }}<span class="lbl">Staffing</span></a>
       <a href="{{ url_for('supplies') }}" class="{{ 'on' if here == 'supplies' }}">{{ ui.icon('package') }}<span class="lbl">Supplies</span></a>

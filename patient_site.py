@@ -270,3 +270,79 @@ def find():
             return redirect(url_for("public.status", code=code))
         err = True
     return render_template("patient/find.html", B=B, err=err, hospital=A().HOSPITAL)
+
+
+# ------------------------------------------------------------------ ambulance
+
+def _float(v):
+    try:
+        x = float(v)
+        return x if -180 <= x <= 180 else None
+    except (TypeError, ValueError):
+        return None
+
+
+@bp.route("/ambulance", methods=["GET", "POST"])
+def ambulance_request():
+    import ambulance
+    from bot import norm_phone
+    B = lang() == "bn"
+    err = None
+    if request.method == "POST":
+        f = request.form
+        phone = norm_phone(f.get("phone") or "")
+        lat, lng = _float(f.get("lat")), _float(f.get("lng"))
+        address = " ".join((f.get("address") or "").split())[:200]
+        name = " ".join((f.get("name") or "").split())[:60]
+        note = " ".join((f.get("note") or "").split())[:200]
+        if not phone:
+            err = "phone"
+        elif lat is None and len(address) < 4:
+            err = "where"
+        else:
+            con = db.connect()
+            recent = con.execute("SELECT COUNT(*) FROM amb_requests WHERE phone=? AND created_at>=?",
+                                 (phone, iso(now() - timedelta(hours=1)))).fetchone()[0]
+            if recent >= 3:
+                con.close()
+                err = "limit"
+            else:
+                code = ambulance.create(con, "comms", name, phone, lat, lng, address, note, "website")
+                con.commit()
+                con.close()
+                return redirect(url_for("public.ambulance_track", code=code, new=1))
+    return render_template("patient/ambulance.html", B=B, err=err, f=request.form, hospital=A().HOSPITAL)
+
+
+@bp.route("/a/<code>")
+def ambulance_track(code):
+    import ambulance
+    B = lang() == "bn"
+    con = db.connect()
+    d = ambulance.live(con, code, B)
+    con.close()
+    return render_template("patient/ambulance_track.html", B=B, d=d, code=code.upper(), new=request.args.get("new"),
+                           hospital=A().HOSPITAL, steps=ambulance.STEPS[:6], step_txt=ambulance.STEP_TXT, H=ambulance.HOSPITAL_AT)
+
+
+@bp.route("/a/<code>.json")
+def ambulance_json(code):
+    import ambulance
+    con = db.connect()
+    d = ambulance.live(con, code, lang() == "bn")
+    con.close()
+    if not d:
+        return jsonify({"status": "unknown"})
+    return jsonify({k: d.get(k) for k in ("status", "eta", "km")} | {"amb": (d.get("amb") or {}).get("seen")})
+
+
+@bp.post("/a/<code>/cancel")
+def ambulance_cancel(code):
+    import ambulance
+    con = db.connect()
+    r = con.execute("SELECT * FROM amb_requests WHERE code=?", (code.upper(),)).fetchone()
+    if r and r["status"] in ("new", "assigned", "en_route"):
+        ambulance.cancel(con, "ambulance", r["id"], "Cancelled by the caller on the website")
+        con.commit()
+    con.close()
+    return redirect(url_for("public.ambulance_track", code=code.upper()))

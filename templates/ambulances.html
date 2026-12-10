@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Ambulances{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('public.ambulance_request') }}" target="_blank" rel="noopener">{{ ui.icon('arrow') }}Patient request page</a>{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Ambulances</h1>
+    <p class="sub">Requests come from the website, Telegram and phone calls. The nearest free ambulance is suggested; a person sends it. Drivers get the job on Telegram, patients follow it live, and the emergency team is told before it arrives. This page never judges how ill anyone is.</p>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="card stat lead"><div class="ic">{{ ui.icon('ambulance') }}</div><div class="label">Free now</div><div class="figure num">{{ st.free }}<small> / {{ st.fleet }}</small></div><div class="note">on duty</div></div>
+  <div class="card stat"><div class="label">Open trips</div><div class="figure num">{{ st.open }}</div><div class="note">{{ st.today }} requests today</div></div>
+  <div class="card stat"><div class="label">Request to dispatch</div><div class="figure num">{{ st.dispatch if st.dispatch is not none else '–' }}<small> min</small></div><div class="note">average today</div></div>
+  <div class="card stat"><div class="label">Request to patient</div><div class="figure num">{{ st.reach if st.reach is not none else '–' }}<small> min</small></div><div class="note">average today</div></div>
+</div>
+
+<div class="split am-split">
+  <div>
+    <section class="card">
+      <div class="card-head"><h2>Requests</h2><span class="mono muted">{{ reqs|length }} open</span></div>
+      {% if not reqs %}<p class="muted sg-pad">No open requests. New ones appear here at once and in the menu badge.</p>{% endif %}
+      <ul class="am-reqs">
+        {% for r in reqs %}
+        <li class="am-req {{ 'new' if r.status == 'new' }}">
+          <div class="am-rh">
+            <span class="am-st s-{{ r.status }}">{{ STEP_TXT[r.status][1] }}</span>
+            <b>{{ r.name or 'Caller' }}</b><span class="mono">{{ r.phone or 'no number yet' }}</span>
+            <span class="mono muted am-age">{{ r.code }} · {{ r.age }} min ago · {{ r.channel }}</span>
+          </div>
+          <p class="am-where">{{ ui.icon('pin') }}{{ r.address or 'Shared location' }}{% if r.lat %} · <a href="https://maps.google.com/?q={{ r.lat }},{{ r.lng }}" target="_blank" rel="noopener">map</a>{% endif %}</p>
+          {% if r.note %}<p class="am-note">“{{ r.note }}”</p>{% endif %}
+          {% if r.status == 'new' %}
+          <form method="post" action="{{ url_for('ambulance_dispatch', rid=r.id) }}" class="am-disp">
+            {% if r.opts %}
+            <fieldset class="am-opts"><legend class="muted">Send which ambulance?</legend>
+              {% for o in r.opts %}
+              <label class="am-opt"><input type="radio" name="amb" value="{{ o.a.id }}" {{ 'checked' if loop.first }}>
+                <span><b>{{ o.a.code }}</b> {{ o.a.kind.split(' (')[0] }} · {{ o.a.driver }}</span>
+                <span class="mono">{% if o.km is not none %}{{ o.km|round(1) }} km · ~{{ o.eta }} min{% else %}distance unknown{% endif %}{% if loop.first and o.km is not none %} · nearest{% endif %}</span>
+              </label>
+              {% endfor %}
+            </fieldset>
+            <div class="am-row">
+              <label class="am-bed">Also add an urgent bed request
+                <select name="ward"><option value="">No</option>{% for w in wards %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select>
+              </label>
+              <button class="btn go">{{ ui.icon('ambulance') }}Send ambulance</button>
+            </div>
+            <p class="muted am-small">Only works if the caller's number matches a registered patient. The emergency team is told either way.</p>
+            {% else %}
+            <p class="am-none">No ambulance is free. Call the patient, advise 999, and send one as soon as an ambulance is ready.</p>
+            {% endif %}
+          </form>
+          {% else %}
+          <ol class="am-steps">{% for s in STEPS[1:] %}<li class="{{ 'done' if loop.index < r.step else ('now' if loop.index == r.step else '') }}">{{ STEP_TXT[s][1] }}</li>{% endfor %}</ol>
+          <div class="am-row">
+            <span class="muted">{{ r.amb.code }} · {{ r.amb.driver }} <a class="mono" href="tel:{{ r.amb.driver_phone|replace('-', '') }}">{{ r.amb.driver_phone }}</a>{% if r.eta_min %} · ETA was ~{{ r.eta_min }} min{% endif %}</span>
+            <span class="am-acts">
+              {% if r.status in NEXT %}<form method="post" action="{{ url_for('ambulance_step', rid=r.id) }}"><button class="btn small">{{ ui.icon('check') }}{{ STEP_TXT[NEXT[r.status]][1] }}</button></form>{% endif %}
+            </span>
+          </div>
+          {% endif %}
+          {% if r.status in ('new','assigned','en_route') %}
+          <form method="post" action="{{ url_for('ambulance_cancel_staff', rid=r.id) }}" class="am-cancel" onsubmit="return confirm('Cancel this request?')"><button class="linkish">Cancel request</button></form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="card am-phone">
+      <form method="post" action="{{ url_for('ambulance_new') }}">
+        <div class="card-head"><h2>Phone call? Add a request</h2></div>
+        <div class="am-form">
+          <label>Mobile<input name="phone" required inputmode="tel" placeholder="01XXXXXXXXX"></label>
+          <label>Patient's name<input name="name" maxlength="60"></label>
+          <label class="wide">Where (address, or paste a Google Maps link or "23.78, 90.41")<input name="where" required maxlength="300"></label>
+          <label class="wide">What the caller said<input name="note" maxlength="200"></label>
+        </div>
+        <div class="am-row" style="padding: 0 20px 20px"><span class="muted am-small">The system suggests the nearest ambulance once it's added.</span><button class="btn">{{ ui.icon('check') }}Add request</button></div>
+      </form>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <div class="card-head"><h2>Fleet</h2><span class="mono muted">{{ fleet|length }} ambulances</span></div>
+      <ul class="am-fleet">
+        {% for a in fleet %}
+        <li class="am-amb a-{{ a.status }}">
+          <div class="am-ah"><b>{{ a.code }}</b><span class="am-badge">{{ AMB_TXT[a.status] }}</span></div>
+          <p class="muted">{{ a.plate }} · {{ a.kind }}</p>
+          <p>{{ a.driver }} <a class="mono" href="tel:{{ a.driver_phone|replace('-', '') }}">{{ a.driver_phone }}</a></p>
+          <p class="muted am-small">{% if a.seen_min is not none %}Location {{ a.seen_min }} min old{% endif %}{% if a.for_min is not none %} · {{ AMB_TXT[a.status]|lower }} for {{ a.for_min }} min{% endif %}
+            {% if a.lat %} · <a href="https://maps.google.com/?q={{ a.lat }},{{ a.lng }}" target="_blank" rel="noopener">map</a>{% endif %}</p>
+          <div class="am-row">
+            {% if a.chat_id %}<span class="ok-t am-small"><span class="dot ok"></span> Telegram</span>
+            {% elif bot %}<button type="button" class="btn small sg-copy" data-link="https://t.me/{{ bot }}?start=drv_{{ a.token }}">{{ ui.icon('send') }}Driver link</button>
+            {% else %}<span class="muted am-small">Telegram not set up</span>{% endif %}
+            <span class="am-acts">
+              {% if a.status in ('cleaning', 'offline') %}<form method="post" action="{{ url_for('ambulance_fleet', aid=a.id, what='ready') }}"><button class="btn small">{{ ui.icon('check') }}{{ 'Ready' if a.status == 'cleaning' else 'On duty' }}</button></form>{% endif %}
+              {% if a.status in ('available', 'cleaning') %}<form method="post" action="{{ url_for('ambulance_fleet', aid=a.id, what='off') }}"><button class="btn small quiet">Off duty</button></form>{% endif %}
+            </span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="muted sg-pad am-small">Send each driver their link. They tap it, press Start, and get jobs with the patient's location and step buttons. While driving, sharing their Live Location in Telegram moves the ambulance on the patient's map.</p>
+    </section>
+
+    {% if past %}
+    <section class="card">
+      <div class="card-head"><h2>Recent trips</h2></div>
+      <ul class="am-past">{% for r in past %}<li><span class="mono muted">{{ r.created_at|dt('%d %b %H:%M') }}</span><span>{{ r.name or 'Caller' }}</span><span class="muted">{{ r.acode or '–' }}</span><span class="am-st s-{{ r.status }}">{{ STEP_TXT[r.status][1] }}</span></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+<script>
+document.querySelectorAll('.sg-copy').forEach(b => b.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(b.dataset.link); b.lastChild.textContent = 'Copied'; }
+  catch (e) { prompt('Copy this link and send it to the driver:', b.dataset.link); }
+}));
+{% if reqs|selectattr('status', 'equalto', 'new')|list %}setTimeout(() => location.reload(), 30000);{% else %}setTimeout(() => location.reload(), 60000);{% endif %}
+</script>
+{% endblock %}

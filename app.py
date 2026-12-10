@@ -153,8 +153,12 @@ def _ago(s):
 def _globals():
     con = db.connect()
     open_exc = con.execute("SELECT COUNT(*) c FROM exceptions WHERE status='open'").fetchone()["c"]
+    try:
+        nav_amb = con.execute("SELECT COUNT(*) FROM amb_requests WHERE status='new'").fetchone()[0]
+    except Exception:
+        nav_amb = 0
     con.close()
-    return {"open_exceptions": open_exc, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
+    return {"open_exceptions": open_exc, "nav_amb": nav_amb, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
             "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user")}
 
 
@@ -693,6 +697,105 @@ def surge_cover(aid):
     con.close()
     flash(f"Evening session opened: {n} slots")
     return redirect(url_for("surge_page") + "#alerts")
+
+
+@app.route("/ambulances")
+def ambulances():
+    import ambulance
+    con = db.connect()
+    reqs = [dict(r) for r in con.execute("SELECT * FROM amb_requests WHERE status NOT IN ('closed','cancelled') ORDER BY "
+                                          "CASE status WHEN 'new' THEN 0 ELSE 1 END, id DESC")]
+    for r in reqs:
+        r["opts"] = ambulance.options(con, r) if r["status"] == "new" else []
+        r["amb"] = con.execute("SELECT * FROM ambulances WHERE id=?", (r["ambulance_id"],)).fetchone() if r["ambulance_id"] else None
+        r["age"] = int((now() - datetime.fromisoformat(r["created_at"])).total_seconds() // 60)
+        r["step"] = ambulance.STEPS.index(r["status"]) if r["status"] in ambulance.STEPS else 0
+    fleet = [dict(a) for a in con.execute("SELECT * FROM ambulances ORDER BY code")]
+    for a in fleet:
+        a["seen_min"] = int((now() - datetime.fromisoformat(a["seen_at"])).total_seconds() // 60) if a["seen_at"] else None
+        a["for_min"] = int((now() - datetime.fromisoformat(a["status_at"])).total_seconds() // 60) if a["status_at"] else None
+    past = con.execute("SELECT r.*, a.code acode FROM amb_requests r LEFT JOIN ambulances a ON a.id=r.ambulance_id "
+                       "WHERE r.status IN ('closed','cancelled') ORDER BY r.id DESC LIMIT 8").fetchall()
+    wards = con.execute("SELECT id, name, code FROM wards ORDER BY code").fetchall()
+    st = ambulance.stats(con)
+    con.close()
+    return render_template("ambulances.html", reqs=reqs, fleet=fleet, past=past, wards=wards, st=st, bot=tg_bot_name() if tg_token() else None,
+                           STEPS=ambulance.STEPS[:6], STEP_TXT=ambulance.STEP_TXT, AMB_TXT=ambulance.AMB_TXT, NEXT=ambulance.NEXT)
+
+
+@app.post("/ambulances/request")
+def ambulance_new():
+    import ambulance
+    from bot import norm_phone
+    f = request.form
+    nums = [float(x) for x in re.findall(r"-?\d{1,3}\.\d+", f.get("where") or "")]
+    lat, lng = (nums[0], nums[1]) if len(nums) >= 2 else (None, None)
+    address = re.sub(r"https?://\S+", "", f.get("where") or "").strip()[:200]
+    phone = norm_phone(f.get("phone") or "")
+    if not phone or (lat is None and len(address) < 4):
+        flash("Add a mobile number and where the patient is")
+        return redirect(url_for("ambulances"))
+    con = db.connect()
+    code = ambulance.create(con, actor(), (f.get("name") or "").strip()[:60], phone, lat, lng, address, (f.get("note") or "").strip()[:200], "phone call")
+    con.commit()
+    con.close()
+    flash(f"Request {code} added. Pick an ambulance below")
+    return redirect(url_for("ambulances"))
+
+
+@app.post("/ambulances/<int:rid>/dispatch")
+def ambulance_dispatch(rid):
+    import ambulance
+    con = db.connect()
+    ok, msg = ambulance.dispatch(con, actor(), rid, request.form.get("amb", type=int), request.form.get("ward", type=int))
+    con.commit()
+    sent = ok and amb_driver_job(con, rid)
+    con.close()
+    if ok:
+        amb_tell_patient(rid)
+    flash(msg + (". The driver got the job on Telegram" if sent else ". Call the driver: they're not on Telegram yet" if ok else ""))
+    return redirect(url_for("ambulances"))
+
+
+@app.post("/ambulances/<int:rid>/step")
+def ambulance_step(rid):
+    import ambulance
+    con = db.connect()
+    done = ambulance.advance(con, actor(), rid)
+    con.commit()
+    con.close()
+    if done:
+        amb_tell_patient(rid)
+    flash(ambulance.STEP_TXT[done][1] if done else "That step was already done")
+    return redirect(url_for("ambulances"))
+
+
+@app.post("/ambulances/<int:rid>/cancel")
+def ambulance_cancel_staff(rid):
+    import ambulance
+    con = db.connect()
+    ok = ambulance.cancel(con, actor(), rid, request.form.get("why") or "Cancelled by staff")
+    con.commit()
+    con.close()
+    flash("Request cancelled" if ok else "It can't be cancelled now")
+    return redirect(url_for("ambulances"))
+
+
+@app.post("/ambulances/fleet/<int:aid>/<what>")
+def ambulance_fleet(aid, what):
+    import ambulance
+    con = db.connect()
+    a = con.execute("SELECT * FROM ambulances WHERE id=?", (aid,)).fetchone()
+    if a and what == "ready" and a["status"] in ("cleaning", "offline"):
+        ambulance.ready(con, actor(), aid)
+        flash(f"{a['code']} is free")
+    elif a and what == "off" and a["status"] in ("available", "cleaning"):
+        db.write(con, actor(), "UPDATE ambulances SET status='offline', status_at=? WHERE id=?", (iso(now()), aid))
+        db.log(con, actor(), "off duty", "ambulances", aid, a["code"])
+        flash(f"{a['code']} is off duty")
+    con.commit()
+    con.close()
+    return redirect(url_for("ambulances"))
 
 
 @app.route("/impact", methods=["GET", "POST"])
@@ -1772,6 +1875,9 @@ def voice_briefing(con):
     t = date.today().isoformat()
     q = lambda sql, *p: con.execute(sql, p).fetchone()[0]
     out = []
+    n = q("SELECT COUNT(*) FROM amb_requests WHERE status='new'")
+    if n:
+        out.append((f"{bn_num(n)}টা অ্যাম্বুলেন্স অনুরোধে এখনো কাউকে পাঠানো হয়নি", f"{n} ambulance requests are waiting to be sent", f"{n} ambulance"))
     try:
         import surge
         hot = [a for a in surge.analyse(con) if a.get("lvl", 0) >= 2]
@@ -1861,7 +1967,7 @@ def voice_ask():
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
     FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds", "place_one",
-            "appointments_today", "briefing", "patient_info", "impact", "surge"}
+            "appointments_today", "briefing", "patient_info", "impact", "surge", "ambulance"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:
@@ -1939,6 +2045,10 @@ def tg_call(method, payload, timeout=8):
 
 
 def tg_send(chat_id, reply):
+    if reply.get("location"):
+        markup = {"keyboard": [[{"text": "📍 আমার লোকেশন পাঠান / Send my location", "request_location": True}]],
+                  "resize_keyboard": True, "one_time_keyboard": True}
+        return tg_call("sendMessage", {"chat_id": chat_id, "text": reply["text"], "reply_markup": markup})
     if reply.get("contact"):
         label = "আমার নম্বর শেয়ার করুন" if re.search(r"[\u0980-\u09FF]", reply["text"]) else "Share my phone number"
         markup = {"keyboard": [[{"text": label, "request_contact": True}]], "resize_keyboard": True, "one_time_keyboard": True}
@@ -1967,8 +2077,9 @@ def tg_allow_buttons():
         return
     info = tg_call("getWebhookInfo", {}, timeout=4).get("result") or {}
     allowed = info.get("allowed_updates") or []
-    if info.get("url") and allowed and "callback_query" not in allowed:
-        tg_call("setWebhook", {"url": info["url"], "secret_token": tg_secret(), "allowed_updates": ["message", "callback_query"]}, timeout=5)
+    if info.get("url") and allowed and not {"callback_query", "edited_message"} <= set(allowed):
+        tg_call("setWebhook", {"url": info["url"], "secret_token": tg_secret(),
+                               "allowed_updates": ["message", "edited_message", "callback_query"]}, timeout=5)
     _tg_updates_ok[tok] = True
 
 
@@ -2032,13 +2143,32 @@ def telegram_hook():
         return ("forbidden", 403)
     up = request.get_json(silent=True) or {}
     if up.get("callback_query"):
+        if (up["callback_query"].get("data") or "").startswith("am"):
+            return amb_button(up["callback_query"])
         return surge_button(up["callback_query"])
+    if up.get("edited_message"):          # a driver's live location moving
+        em = up["edited_message"]
+        if em.get("location"):
+            amb_driver_location(em["chat"]["id"], em["location"])
+        return jsonify(ok=True)
     msg = up.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     if not chat_id or (msg.get("chat") or {}).get("type") != "private":
         return jsonify(ok=True)
+    if msg.get("location"):
+        if not amb_driver_location(chat_id, msg["location"]):
+            amb_patient_location(chat_id, msg["location"])
+        return jsonify(ok=True)
     text = msg.get("text") or ((msg.get("contact") or {}).get("phone_number")) or ""
-    if surge_doctor_chat(chat_id, text):
+    if msg.get("contact"):
+        amb_patient_phone(chat_id, msg["contact"].get("phone_number"))
+    if amb_driver_chat(chat_id, text) or surge_doctor_chat(chat_id, text):
+        return jsonify(ok=True)
+    if AMB_WORDS.search(text or ""):
+        tg_send(chat_id, {"text": "🚑 অ্যাম্বুলেন্স পাঠাতে নিচের বাটনে চেপে আপনার লোকেশন শেয়ার করুন।\n"
+                                  "জীবন-মৃত্যুর জরুরি অবস্থায় (অজ্ঞান, শ্বাস নিতে না পারা, প্রচুর রক্তপাত) আগে ৯৯৯ এ কল করুন।\n\n"
+                                  "To send an ambulance, tap the button below to share your location. In a life-threatening emergency, call 999 first.",
+                          "location": True})
         return jsonify(ok=True)
     if not text:
         tg_send(chat_id, {"text": "Please send text. লেখা পাঠান।"})
@@ -2054,6 +2184,182 @@ def telegram_hook():
     con.close()
     for r in replies:
         tg_send(chat_id, r)
+    return jsonify(ok=True)
+
+
+AMB_WORDS = re.compile(r"(ambulance|অ্যাম্বুলেন্স|এম্বুলেন্স|অ্যাম্বুলেন্স|ambulence|amblance|/start amb)", re.I)
+
+
+def amb_driver_job(con, req_id):
+    """Send the assigned driver the job: who, where, and the first step button."""
+    import ambulance
+    r = con.execute("SELECT r.*, a.chat_id drv FROM amb_requests r JOIN ambulances a ON a.id=r.ambulance_id WHERE r.id=?", (req_id,)).fetchone()
+    if not r or not r["drv"] or not tg_token():
+        return False
+    tg_allow_buttons()
+    text = (f"🚑 নতুন কাজ ({r['code']})\nরোগী: {r['name'] or 'নাম দেননি'}\nফোন: {r['phone'] or 'নেই'}\n"
+            f"ঠিকানা: {r['address'] or 'লোকেশন নিচে'}\nকী হয়েছে: {r['note'] or 'বলেননি'}\n"
+            + (f"ম্যাপ: https://maps.google.com/?q={r['lat']},{r['lng']}\n" if r["lat"] else "")
+            + "\nরওনা দিলে নিচের বাটন চাপুন। রাস্তায় থাকার সময় টেলিগ্রামে 'Share Live Location' চালু রাখলে রোগী আপনাকে মানচিত্রে দেখতে পাবেন।")
+    tg_call("sendMessage", {"chat_id": r["drv"], "text": text,
+                            "reply_markup": {"inline_keyboard": [[{"text": ambulance.DRIVER_BTN["en_route"], "callback_data": f"am:{r['id']}:en_route"}]]}})
+    if r["lat"]:
+        tg_call("sendLocation", {"chat_id": r["drv"], "latitude": r["lat"], "longitude": r["lng"]}, timeout=4)
+    return True
+
+
+def amb_tell_patient(req_id):
+    """Telegram callers get each step as a message too."""
+    import ambulance
+    if not tg_token():
+        return
+    con = db.connect()
+    try:
+        r = con.execute("SELECT r.*, a.code acode, a.driver, a.driver_phone FROM amb_requests r LEFT JOIN ambulances a ON a.id=r.ambulance_id "
+                        "WHERE r.id=?", (req_id,)).fetchone()
+        if not r or not r["chat_id"]:
+            return
+        msg = {"assigned": f"🚑 {r['acode']} আপনার কাছে আসছে, আনুমানিক {serial_bn(r['eta_min'] or '')} মিনিট। ড্রাইভার {r['driver']}, {r['driver_phone']}।",
+               "en_route": "🚑 অ্যাম্বুলেন্স রওনা দিয়েছে।", "on_scene": "📍 অ্যাম্বুলেন্স আপনার কাছে পৌঁছে গেছে।",
+               "transporting": "🏥 হাসপাতালের পথে। ইমার্জেন্সি টিম তৈরি আছে।"}.get(r["status"])
+        if msg:
+            tg_send(r["chat_id"], {"text": msg + f"\nলাইভ: {site_url()}/a/{r['code']}"})
+    finally:
+        con.close()
+
+
+def amb_driver_chat(chat_id, text):
+    """Drivers' chats: linking with /start drv_TOKEN, and anything they type later. Returns True if handled."""
+    import ambulance
+    con = db.connect()
+    try:
+        m = re.match(r"^/start\s+drv_([a-f0-9]{8})$", text or "")
+        if m:
+            a = con.execute("SELECT * FROM ambulances WHERE token=?", (m.group(1),)).fetchone()
+            if a:
+                db.write(con, "ambulance", "UPDATE ambulances SET chat_id=? WHERE id=?", (str(chat_id), a["id"]))
+                db.log(con, "ambulance", "linked driver", "ambulances", a["id"], f"{a['driver']} connected Telegram for {a['code']}")
+                con.commit()
+                tg_allow_buttons()
+            tg_send(chat_id, {"text": f"আপনি {a['driver']}, {a['code']} ({a['plate']}) এর ড্রাইভার হিসেবে যুক্ত হয়েছেন। নতুন কাজ এলে এখানে পাবেন।\n"
+                                      f"কাজের সময় টেলিগ্রামে 📎 → Location → Share Live Location চালু রাখুন।" if a
+                                      else "এই লিংকটা আর কাজ করছে না। অ্যাডমিনের কাছ থেকে নতুন লিংক নিন।"})
+            return True
+        a = con.execute("SELECT * FROM ambulances WHERE chat_id=?", (str(chat_id),)).fetchone()
+        if a:
+            r = con.execute("SELECT * FROM amb_requests WHERE ambulance_id=? AND status IN ('assigned','en_route','on_scene','transporting') "
+                            "ORDER BY id DESC LIMIT 1", (a["id"],)).fetchone()
+            tg_send(chat_id, {"text": (f"এখনকার কাজ {r['code']}: {ambulance.STEP_TXT[r['status']][0]}। পরের ধাপের বাটন আগের মেসেজে আছে।" if r
+                                       else f"{a['code']} এখন: {ambulance.AMB_TXT.get(a['status'], a['status'])}। নতুন কাজ এলে এখানে জানাবো।")})
+            return True
+        return False
+    finally:
+        con.close()
+
+
+def amb_driver_location(chat_id, loc):
+    """A driver shared (or is sharing live) their location: move their ambulance on the map. True if it was a driver."""
+    con = db.connect()
+    try:
+        a = con.execute("SELECT id FROM ambulances WHERE chat_id=?", (str(chat_id),)).fetchone()
+        if not a:
+            return False
+        db.write(con, "ambulance", "UPDATE ambulances SET lat=?, lng=?, seen_at=? WHERE id=?",
+                 (loc.get("latitude"), loc.get("longitude"), iso(now()), a["id"]))
+        con.commit()
+        return True
+    finally:
+        con.close()
+
+
+def amb_patient_location(chat_id, loc):
+    """A patient sent their location to the bot: open an ambulance request and send back the tracking link."""
+    import ambulance
+    con = db.connect()
+    try:
+        recent = con.execute("SELECT code FROM amb_requests WHERE chat_id=? AND status IN ('new','assigned','en_route') AND created_at>=?",
+                             (str(chat_id), iso(now() - timedelta(minutes=60)))).fetchone()
+        if recent:
+            tg_send(chat_id, {"text": f"আপনার অনুরোধ আগেই পেয়েছি। লাইভ দেখুন: {site_url()}/a/{recent['code']}"})
+            return
+        s = con.execute("SELECT patient_id FROM chat_sessions WHERE channel='telegram' AND ext_id=?", (str(chat_id),)).fetchone()
+        p = con.execute("SELECT * FROM patients WHERE id=?", (s["patient_id"],)).fetchone() if s and s["patient_id"] else None
+        code = ambulance.create(con, "comms", p["name"] if p else "", p["phone"] if p else "", loc.get("latitude"), loc.get("longitude"),
+                                "", "Requested on Telegram", "telegram", str(chat_id))
+        con.commit()
+        tg_send(chat_id, {"text": f"🚑 অনুরোধ পেয়েছি। টিম এখনই সবচেয়ে কাছের অ্যাম্বুলেন্স ঠিক করছে।\nলাইভ দেখুন: {site_url()}/a/{code}\n"
+                                  + ("" if p else "ড্রাইভার যেন ফোন করতে পারেন, নিচের বাটনে চেপে আপনার নম্বর পাঠান।\n")
+                                  + "অবস্থা খারাপ হলে ৯৯৯ এ কল করুন।", "contact": not p})
+    finally:
+        con.close()
+
+
+def amb_patient_phone(chat_id, phone):
+    """The patient shared their number after an ambulance request: add it so the driver can call."""
+    from bot import norm_phone
+    ph = norm_phone(phone or "")
+    if not ph:
+        return
+    con = db.connect()
+    try:
+        r = con.execute("SELECT id FROM amb_requests WHERE chat_id=? AND (phone IS NULL OR phone='') AND created_at>=? ORDER BY id DESC LIMIT 1",
+                        (str(chat_id), iso(now() - timedelta(minutes=60)))).fetchone()
+        if r:
+            db.write(con, "comms", "UPDATE amb_requests SET phone=? WHERE id=?", (ph, r["id"]))
+            con.commit()
+    finally:
+        con.close()
+
+
+def amb_button(cq):
+    """A driver tapped a step button."""
+    import ambulance
+    chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+    m = re.match(r"^am:(\d+):(en_route|on_scene|transporting|arrived)$", cq.get("data") or "")
+    r2 = re.match(r"^amr:(\d+)$", cq.get("data") or "")
+    answer, nxt, edit, tell = "", None, "", None
+    con = db.connect()
+    try:
+        a = con.execute("SELECT * FROM ambulances WHERE chat_id=?", (str(chat_id),)).fetchone()
+        if a and r2 and int(r2.group(1)) == a["id"]:
+            ambulance.ready(con, f"staff:{a['driver']}", a["id"])
+            answer, edit = "ধন্যবাদ! আবার খালি দেখাচ্ছে।", "🧽 পরিষ্কার শেষ, অ্যাম্বুলেন্স আবার খালি।"
+        elif a and m:
+            r = con.execute("SELECT * FROM amb_requests WHERE id=? AND ambulance_id=?", (int(m.group(1)), a["id"])).fetchone()
+            done = ambulance.advance(con, f"staff:{a['driver']}", r["id"], m.group(2)) if r else None
+            if done:
+                answer, edit = "ঠিক আছে", "✅ " + ambulance.STEP_TXT[done][0]
+                tell = r["id"]
+                nxt = ambulance.NEXT.get(done)
+                if done == "on_scene" and r["exc_id"]:
+                    db.write(con, "ambulance", "UPDATE exceptions SET detail=detail || ? WHERE id=?",
+                             (f" Update {now():%H:%M}: the ambulance is with the patient.", r["exc_id"]))
+                if done == "transporting" and r["exc_id"]:
+                    m2 = ambulance.eta(ambulance.km((a["lat"], a["lng"]), ambulance.HOSPITAL_AT))
+                    db.write(con, "ambulance", "UPDATE exceptions SET detail=detail || ? WHERE id=?",
+                             (f" Update {now():%H:%M}: on the way to the hospital, about {m2} min.", r["exc_id"]))
+            else:
+                answer = "এই ধাপ আগেই হয়ে গেছে।"
+        else:
+            answer = "এই কাজটা আপনার না, বা আর চালু নেই।"
+        con.commit()
+    except Exception:
+        app.logger.exception("ambulance button")
+        con.rollback()
+        answer = "কিছু একটা সমস্যা হয়েছে, আবার চেষ্টা করুন।"
+    finally:
+        con.close()
+    tg_call("answerCallbackQuery", {"callback_query_id": cq.get("id"), "text": answer[:190]}, timeout=4)
+    if edit and chat_id:
+        old = (cq.get("message") or {}).get("text") or ""
+        kb = ({"inline_keyboard": [[{"text": ambulance.DRIVER_BTN[nxt], "callback_data": f"am:{m.group(1)}:{nxt}"}]]} if nxt else
+              {"inline_keyboard": [[{"text": "🧽 পরিষ্কার শেষ, আবার খালি", "callback_data": f"amr:{a['id']}"}]]} if (m and m.group(2) == "arrived") else None)
+        payload = {"chat_id": chat_id, "message_id": cq["message"]["message_id"], "text": (old + "\n" + edit)[:4000]}
+        if kb:
+            payload["reply_markup"] = kb
+        tg_call("editMessageText", payload, timeout=4)
+    if tell:
+        amb_tell_patient(tell)
     return jsonify(ok=True)
 
 
@@ -2124,6 +2430,11 @@ def surge_button(cq):
     return jsonify(ok=True)
 
 
+@app.template_filter("bnnum")
+def _bnnum(v):
+    return str(v).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+
+
 def serial_bn(n):
     return str(n).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
 
@@ -2135,7 +2446,7 @@ def telegram_setup():
         flash("Add TELEGRAM_BOT_TOKEN in Vercel first, then redeploy")
         return redirect(url_for("messages"))
     url = tg_hook_url()
-    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message", "callback_query"], "drop_pending_updates": False})
+    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message", "edited_message", "callback_query"], "drop_pending_updates": False})
     name = tg_bot_name()
     flash(f"Telegram connected to {url}. Patients can message @{name}" if r.get("ok") and name else f"Telegram said: {r.get('description', 'no answer')}")
     return redirect(url_for("messages"))

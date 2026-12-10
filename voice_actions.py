@@ -548,7 +548,19 @@ def p_surge(con, a, r, B, H):
     return say(r, B, surge.summary(con, True), surge.summary(con, False))
 
 
+def p_ambulance(con, a, r, B, H):
+    import ambulance
+    st = ambulance.stats(con)
+    new = con.execute("SELECT COUNT(*) FROM amb_requests WHERE status='new'").fetchone()[0]
+    r["link"] = H["url_for"]("ambulances")
+    return say(r, B, f"{bn(st['fleet'])}টা অ্যাম্বুলেন্সের মধ্যে {bn(st['free'])}টা খালি। চলমান ট্রিপ {bn(st['open'])}টা।"
+                     + (f" {bn(new)}টা অনুরোধে এখনো অ্যাম্বুলেন্স পাঠানো হয়নি!" if new else ""),
+               f"{st['free']} of {st['fleet']} ambulances are free, {st['open']} trips under way."
+               + (f" {new} requests still need an ambulance sent!" if new else ""))
+
+
 PROPOSE = {
+    "ambulance": p_ambulance,
     "surge": p_surge,
     "impact": p_impact,
     "patient_info": p_patient_info,

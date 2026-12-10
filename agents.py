@@ -584,7 +584,19 @@ class SurgeAgent:
         return surge.run(con, send=SURGE_SEND)
 
 
-AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent())}
+class AmbulanceAgent:
+    key = "ambulance"
+    name = "Ambulance"
+    summary = "Suggests the nearest free ambulance, tells the driver, the patient and the emergency team, and chases anything left waiting"
+    ai_role = None
+
+    def run(self, con):
+        import ambulance
+        return ambulance.check(con)
+
+
+AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent(),
+                             AmbulanceAgent())}
 
 
 # ------------------------------------------------------------------ human actions

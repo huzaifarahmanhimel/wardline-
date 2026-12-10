@@ -1,0 +1,56 @@
+{% extends "patient/base.html" %}
+{% block title %}{{ 'অ্যাম্বুলেন্স' if B else 'Ambulance' }}{% endblock %}
+{% block content %}
+{% if not d %}
+<section class="pub-card"><h1>{{ 'অনুরোধ পাওয়া যায়নি' if B else 'Request not found' }}</h1><p><a href="{{ url_for('public.ambulance_request') }}">{{ 'নতুন করে অ্যাম্বুলেন্স ডাকুন' if B else 'Request an ambulance' }}</a></p></section>
+{% else %}
+{% if new %}<p class="pub-ok" role="status">{{ 'অনুরোধ পেয়েছি। টিম এখনই অ্যাম্বুলেন্স ঠিক করছে। এই পেজটা খোলা রাখুন।' if B else "We've got your request. The team is choosing an ambulance now. Keep this page open." }}</p>{% endif %}
+<section class="pub-card amb-track" data-status="{{ d.status }}">
+  <div class="amb-head">
+    <div>
+      <span class="tk-lab">{{ 'অবস্থা' if B else 'Status' }}</span>
+      <h1>{{ d.step_txt }}</h1>
+      {% if d.eta and d.status in ('assigned','en_route') %}<p class="amb-eta">{{ ('আনুমানিক ' ~ (d.eta|string|bnnum) ~ ' মিনিটে পৌঁছাবে') if B else ('About ' ~ d.eta ~ ' min away') }}{% if d.km %} · {{ (d.km|string|bnnum) if B else d.km }} km{% endif %}</p>
+      {% elif d.eta and d.status == 'transporting' %}<p class="amb-eta">{{ ('হাসপাতালে পৌঁছাতে আনুমানিক ' ~ (d.eta|string|bnnum) ~ ' মিনিট') if B else ('About ' ~ d.eta ~ ' min to the hospital') }}</p>{% endif %}
+    </div>
+    <span class="amb-code"><span class="tk-lab">{{ 'কোড' if B else 'Code' }}</span><b>{{ d.code }}</b></span>
+  </div>
+  {% if d.status != 'cancelled' %}
+  <ol class="amb-steps">
+    {% for s in steps %}<li class="{{ 'done' if loop.index0 < d.step else ('now' if loop.index0 == d.step else '') }}"><i></i><span>{{ step_txt[s][0 if B else 1] }}</span></li>{% endfor %}
+  </ol>
+  {% endif %}
+  {% if d.amb %}
+  <div class="amb-crew">
+    <div><span class="tk-lab">{{ 'অ্যাম্বুলেন্স' if B else 'Ambulance' }}</span><b>{{ d.amb.code }} · {{ d.amb.plate }}</b><span class="muted">{{ d.amb.kind }}</span></div>
+    <div><span class="tk-lab">{{ 'ড্রাইভার' if B else 'Driver' }}</span><b>{{ d.amb.driver }}</b><a class="amb-call small" href="tel:{{ d.amb.phone|replace('-', '') }}">{{ 'কল করুন' if B else 'Call' }} {{ d.amb.phone }}</a></div>
+  </div>
+  {% endif %}
+  {% set mlat = d.amb.lat if d.amb and d.status in ('assigned','en_route','transporting') else d.lat %}
+  {% set mlng = d.amb.lng if d.amb and d.status in ('assigned','en_route','transporting') else d.lng %}
+  {% if mlat %}
+  <div class="amb-map">
+    <iframe title="{{ 'মানচিত্র' if B else 'Map' }}" loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox={{ mlng - 0.02 }}%2C{{ mlat - 0.014 }}%2C{{ mlng + 0.02 }}%2C{{ mlat + 0.014 }}&amp;layer=mapnik&amp;marker={{ mlat }}%2C{{ mlng }}"></iframe>
+    <p class="pub-small">{{ ('মানচিত্রে অ্যাম্বুলেন্সের শেষ জানা অবস্থান।' if d.amb and d.status in ('assigned','en_route','transporting') else 'মানচিত্রে আপনার শেয়ার করা লোকেশন।') if B else ("The ambulance's last known position." if d.amb and d.status in ('assigned','en_route','transporting') else 'The location you shared.') }}</p>
+  </div>
+  {% endif %}
+  {% if d.status in ('new','assigned','en_route') %}<p class="pub-small amb-tip">{{ 'রোগীর পাশে থাকুন, ফোনটা কাছে রাখুন। ড্রাইভার ঠিকানা খুঁজতে ফোন করতে পারেন। অবস্থা খারাপ হলে ৯৯৯ এ কল করুন।' if B else 'Stay with the patient and keep your phone close; the driver may call to find you. If things get worse, call 999.' }}</p>{% endif %}
+</section>
+<div class="tk-actions">
+  <a class="pub-btn ghost" href="tel:999">{{ '৯৯৯ এ কল' if B else 'Call 999' }}</a>
+  {% if d.status in ('new','assigned','en_route') %}
+  <form method="post" action="{{ url_for('public.ambulance_cancel', code=code) }}" onsubmit="return confirm('{{ 'অ্যাম্বুলেন্স আর লাগবে না?' if B else 'Cancel the ambulance?' }}')"><button class="pub-link">{{ 'আর লাগবে না, বাতিল করুন' if B else 'No longer needed, cancel' }}</button></form>
+  {% endif %}
+</div>
+{% if d.status not in ('closed','cancelled','arrived') %}
+<script>
+setInterval(async () => {
+  try {
+    const j = await (await fetch(location.pathname + '.json', {cache: 'no-store'})).json();
+    if (j.status !== '{{ d.status }}' || j.eta !== {{ d.eta if d.eta is not none else 'null' }}) location.reload();
+  } catch (e) {}
+}, 15000);
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

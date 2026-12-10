@@ -473,6 +473,9 @@ def run(con, send=None, stock_lookup=None, who="surge"):
             db.raise_exception(con, who, "surge_beds", f"{a['beds']['ward']} ward may be full in {a['beds']['full_in']} days",
                                "Consider an extra night nurse on this ward, chasing due discharges early, and which non-urgent admissions "
                                "could wait. These are suggestions for the ward manager and doctors to decide.", {"type": "ack"})
+        if a["lvl"] >= 3:
+            db.raise_exception(con, who, "surge_ambulance", f"Crisis in {a['clinic']}: keep an extra ambulance on duty",
+                               "Consider bringing an off-duty ambulance and driver on standby for the next few days. Ambulances page.", {"type": "ack"})
         raised += 1
         if send:
             for d in con.execute("SELECT d.*, p.id pid FROM providers p JOIN doctor_links d ON d.provider_id=p.id WHERE p.clinic=? AND d.chat_id IS NOT NULL",
