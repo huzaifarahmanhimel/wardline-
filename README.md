@@ -102,6 +102,29 @@ Every page has a mic button in the bottom-right corner. Tap it and speak; it sto
 - A reply to a patient is read back word for word before it is sent.
 - Every voice question and action is written to the audit log with "by voice".
 
+## Surge Radar (/surge)
+
+Predicts which departments will come under pressure in the next two weeks (dengue season, cold waves, heat,
+heavy rain) and warns the right doctors. It predicts patient load; it never judges any patient. `surge.py`.
+
+- **Load:** last 7 days of visits per department vs the 4 weeks before, and the same weeks last year. A rise only
+  counts when it is clearly bigger than normal day-to-day variation, so a noisy week doesn't raise an alarm.
+- **Forecast:** the next 14 days, from this year's level shaped like last year's curve and the weekday pattern.
+  Beds: a projection of when the department's ward fills up.
+- **Weather and season rules** (edited on the page, agreed with doctors): rain + heat + humidity for dengue,
+  cold nights, heat, heavy rain, dengue season (Jun to Oct), winter (Dec to Feb). Live forecast for Dhaka from
+  Open-Meteo (free, no key), falling back to monthly averages. A rule alone only puts a department on Watch.
+- **Levels:** Normal, Watch, Alert, Crisis. On Alert or Crisis (at most every 3 days unless it gets worse):
+  - doctors of that department get a Telegram message with buttons; one tap on "yes" opens a 5 to 8 pm OPD session
+    (slots appear on the booking site and bot at once). If every doctor says no, Needs a person is told;
+  - Needs a person gets the playbook: stock to order (approve to place the orders), and ward suggestions;
+  - the booking site shows a "busy right now" note for that department.
+- **Doctors on Telegram:** each doctor gets a personal link on the Surge Radar page (`t.me/<bot>?start=dr_<token>`).
+  They also get a forecast every Sunday morning. Staff can record a yes given by phone on the page.
+- **Demo history:** two years of simulated visits, clearly labelled on the page. "Use my real appointment data"
+  switches to counts from the appointments table (it needs about 5 weeks of real data to work).
+- Runs daily with the other agents (Vercel cron), or with "Check now". Voice: "rogir chap kemon?"
+
 ## Patient booking site (/book)
 
 The patient side lives in the same project, at public pages that need no login (`patient_site.py`, `templates/patient/`):
@@ -145,7 +168,7 @@ Ask by voice: "ei shoptah e agent ra koto shomoy bachalo?"
 - `db.py` schema, demo data, and the permission map (`PERMISSIONS`) that limits which tables each agent can write
 - `agents.py` the six agents plus discharge and exception handling
 - `ai.py` the optional Groq layer and its prompts
-- `serial.py` the live serial tracker; `roi.py` the Impact page numbers
+- `surge.py` the Surge Radar; `serial.py` the live serial tracker; `roi.py` the Impact page numbers
 - `voice.py` and `voice_actions.py` the voice assistant: understanding, answers, and every action it can propose and run
 - `app.py` Flask routes, including the daily cron route
 - `vercel.json` Vercel settings and the daily agent run

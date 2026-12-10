@@ -69,6 +69,25 @@ def doctors(con):
     return out
 
 
+_crowd_cache = {}
+
+
+def crowd(B):
+    """Departments on Alert or Crisis, for a short 'busy right now' note. Load only, never medical advice. Cached 10 minutes."""
+    import surge
+    key = (B, now().strftime("%Y-%m-%d %H") + str(now().minute // 10))
+    if key not in _crowd_cache:
+        _crowd_cache.clear()
+        con = db.connect()
+        try:
+            hot = [a["clinic"] for a in surge.analyse(con) if a.get("lvl", 0) >= 2]
+        except Exception:
+            hot = []
+        con.close()
+        _crowd_cache[key] = [CLINIC_BN.get(c, c) if B else c for c in hot]
+    return _crowd_cache[key]
+
+
 def serial_no(con, a):
     """Serial number for the day: place among that doctor's visits that day, in time order."""
     return con.execute("SELECT COUNT(*) FROM appointments WHERE provider_id=? AND date(start)=date(?) AND status!='cancelled' "
@@ -88,7 +107,8 @@ def book():
         pick = A().AGENTS["scheduling"].suggest(con, need)
     con.close()
     bot = A().tg_bot_name() if A().tg_token() else None
-    return render_template("patient/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL, bot=bot,
+    busy = crowd(B)
+    return render_template("patient/book.html", B=B, docs=docs, need=need, pick=pick, hospital=A().HOSPITAL, bot=bot, busy=busy,
                            relday=relday, fmt_time=fmt_time, clinic_bn=CLINIC_BN)
 
 

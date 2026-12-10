@@ -35,7 +35,7 @@ def taka(n, lang):
 def is_bangla(text):
     if re.search(r"[ঀ-৿]", text):
         return True
-    return bool(re.search(r"\b(koyta|koyjon|khali|ache|achhe|ase|nai|koto|koydin|cholbe|kholo|dekhao|chalao|ajke|aj|rate|kal|er|e|ki|kি|kon|kothay|dibo|debo|hole|korbo|koro|amar|ami|ekhon|baki|osudh|oshudh|jor|ajker|dao|daw|bolo|kaj|dekhao|koyti|kon|kara)\b", text.lower()))
+    return bool(re.search(r"\b(koyta|koyjon|khali|ache|achhe|ase|nai|koto|koydin|cholbe|kholo|dekhao|chalao|ajke|aj|rate|kal|er|e|ki|kি|kon|kothay|dibo|debo|hole|korbo|koro|amar|ami|ekhon|baki|osudh|oshudh|jor|ajker|dao|daw|bolo|kaj|dekhao|koyti|kon|kara|kemon|chap|rogir|bachalo|bachlo|shoptah|shomoy)\b", text.lower()))
 
 
 # ------------------------------------------------------------------ understanding without AI
@@ -144,6 +144,8 @@ def more_actions(t, text, out):
     from voice_actions import bed_label
     from bot import parse_day
     T = t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
+    if re.search(r"(surge|crisis|krisis|sonkot|ক্রাইসিস|সংকট|chap kemon|chap ki|rogir chap|রোগীর চাপ|চাপ কেমন|dengue|ডেঙ্গু|which department.*(busy|pressure)|kon bibhag)", t):
+        return out("surge")
     if re.search(r"(koto (shomoy|somoy|time|taka) (bachlo|bachalo|bacha|save)|time saved|how much (time|money).*(save|saved)|\bimpact\b|\broi\b|কত সময় বাঁচ|কত টাকা বাঁচ)", t):
         return out("impact", month=bool(re.search(r"(month|mash|মাস|30)", t)))
     if re.search(r"(ki ki bolte pari|ki parbe|ki ki parbe|what can (you|i) (do|say)|help me use|কী কী পারো|কী বলতে পারি|কি কি পারো)", t):

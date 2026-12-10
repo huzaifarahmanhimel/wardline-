@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Surge Radar{% endblock %}
+{% block top_actions %}{{ ui.run('surge', 'Check now') }}{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Surge Radar</h1>
+    <p class="sub">Which departments are likely to come under pressure in the next two weeks, and why: this week's visits against the usual, last year's curve, and the weather and season rules below. It predicts patient load; it never judges any patient. Doctors are asked on Telegram, and everything else waits for a person.</p>
+  </div>
+</div>
+
+<div class="sg-note">
+  {% if src == 'demo' %}<span class="sg-pill warn">Demo history</span> The past two years of visits are simulated so the radar has something to compare with.
+  {% else %}<span class="sg-pill ok">Your data</span> Counts come from your own appointments.{% endif %}
+  {% set wsrc = wx[14].source %}
+  <span class="sg-sep">·</span> Weather: {% if wsrc == 'live' %}live forecast for Dhaka (Open-Meteo){% else %}monthly averages; the live forecast loads on the next check{% endif %}
+  <form method="post" action="{{ url_for('surge_source') }}" class="sg-inline"><button class="linkish">{{ 'Use my real appointment data' if src == 'demo' else 'Back to demo history' }}</button></form>
+</div>
+
+<ul class="sg-depts">
+  {% for a in res %}
+  <li>
+    <a href="{{ url_for('surge_page', d=a.clinic) }}" class="card sg-dept lv-{{ a.level }} {{ 'on' if a.clinic == sel.clinic }}">
+      <div class="sg-top"><span class="sg-lv"><i></i>{{ LEVEL_TXT[a.level][1] }}</span><span class="sg-name">{{ a.clinic }}</span></div>
+      {% if a.enough %}
+      <div class="sg-fig num">{{ '%+d'|format(((a.ratio_next - 1) * 100)|round|int) }}%<small>next 7 days vs usual</small></div>
+      <svg class="sg-spark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-hidden="true">
+        <path class="h" d="{{ a.spark_hist }}"/><path class="f" d="{{ a.spark_fc }}"/>
+      </svg>
+      <div class="sg-meta">
+        <span>This week {{ '%+d'|format(((a.ratio_now - 1) * 100)|round|int) }}%</span>
+        {% if a.beds %}<span class="{{ 'warn-t' if a.beds.full_in and a.beds.full_in <= 7 }}">{{ a.beds.ward }} {{ a.beds.occ }}/{{ a.beds.cap }}{% if a.beds.full_in %} · full in ~{{ a.beds.full_in }} d{% endif %}</span>{% endif %}
+      </div>
+      {% if a.signals %}<div class="sg-chips">{% for s in a.signals %}<span>{{ s.en }}</span>{% endfor %}</div>{% endif %}
+      {% else %}<p class="muted">Not enough history yet</p>{% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+
+<div class="split sg-split">
+  <section class="card">
+    <div class="card-head"><h2>{{ sel.clinic }} · last 60 days and next 14</h2><span class="sg-lv lv-{{ sel.level }}"><i></i>{{ LEVEL_TXT[sel.level][1] }}</span></div>
+    {% if sel.enough %}
+    <div class="sg-chart">
+      <svg viewBox="0 0 720 240" role="img" aria-label="Daily visits to {{ sel.clinic }} for the last 60 days, and the forecast for the next 14">
+        {% for g in sel.grid %}<line class="grid" x1="36" x2="708" y1="{{ g.y }}" y2="{{ g.y }}"/><text class="yl" x="28" y="{{ g.y + 4 }}" text-anchor="end">{{ g.v }}</text>{% endfor %}
+        <line class="usual" x1="36" x2="708" y1="{{ sel.usual_y }}" y2="{{ sel.usual_y }}"/>
+        <text class="ul" x="42" y="{{ sel.usual_y + 14 }}">usual {{ sel.usual|round|int }}/day</text>
+        <rect class="fz" x="{{ sel.today_x }}" y="0" width="{{ 708 - sel.today_x }}" height="240"/>
+        <line class="today" x1="{{ sel.today_x }}" x2="{{ sel.today_x }}" y1="8" y2="232"/>
+        <text class="tl" x="{{ sel.today_x + 6 }}" y="20">forecast</text>
+        <path class="h" d="{{ sel.big_hist }}"/><path class="f" d="{{ sel.big_fc }}"/>
+      </svg>
+      <div class="sg-ticks">{% for t in sel.ticks %}<span style="left:{{ (t.x / 720 * 100)|round(2) }}%">{{ t.label }}</span>{% endfor %}</div>
+    </div>
+    <p class="sg-why">{{ reason(sel, False)[0]|upper }}{{ reason(sel, False)[1:] }}</p>
+    <dl class="sg-facts">
+      <div><dt>Visits a day, this week</dt><dd class="num">{{ sel.recent|round(1) }}</dd></div>
+      <div><dt>Usual (4 weeks before)</dt><dd class="num">{{ sel.usual|round(1) }}</dd></div>
+      <div><dt>Same week last year</dt><dd class="num">{{ ('%+d%%'|format(((sel.ly_ratio - 1) * 100)|round|int)) if sel.ly_ratio else 'n/a' }}</dd></div>
+      <div><dt>Fever visits</dt><dd class="num">{{ (sel.fever_share * 100)|round|int }}% <small>usual {{ (sel.fever_usual * 100)|round|int }}%</small></dd></div>
+      <div><dt>Busiest day ahead</dt><dd class="num">{{ sel.peak_day.strftime('%a %d %b') }}</dd></div>
+    </dl>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Weather, Dhaka</h2><span class="mono muted">{{ 'live' if wx[14].source == 'live' else 'averages' }}</span></div>
+    <ul class="sg-wx">
+      {% for w in wx[14:] %}
+      <li class="{{ 'today' if w.d == today }}">
+        <span class="d">{{ 'Today' if w.d == today else w.d.strftime('%a') }}</span>
+        <span class="t num">{{ w.tmax|round|int }}°</span><small class="tn num">{{ w.tmin|round|int }}°</small>
+        <span class="r num {{ 'wet' if (w.rain or 0) >= 10 }}">{{ (w.rain or 0)|round(1) }} mm</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="sg-past muted">Last 14 days: {{ (wx[:14]|sum(attribute='rain'))|round|int }} mm rain, average high {{ ((wx[:14]|sum(attribute='tmax')) / 14)|round|int }}°C</p>
+    <h3 class="sg-h3">Rules firing now</h3>
+    {% if sig %}
+    <ul class="sg-sig">
+      {% for s in sig %}<li><b>{{ s.en }}</b>{% if s.value %} <span class="mono muted">{{ s.value }}</span>{% endif %}<span>{{ s.why_en[0]|upper }}{{ s.why_en[1:] }}. Watches {{ s.clinics|join(', ') }}.</span></li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted sg-pad">None. No weather or season rule is active.</p>{% endif %}
+  </section>
+</div>
+
+<div class="split sg-split2">
+  <section class="card" id="alerts">
+    <div class="card-head"><h2>Alerts and doctor replies</h2><a class="mono muted" href="{{ url_for('exceptions') }}">Playbook on Needs a person</a></div>
+    {% if alerts %}
+    <ul class="sg-alerts">
+      {% for al in alerts %}
+      <li>
+        <div class="sg-ah"><span class="sg-lv lv-{{ al.level }}"><i></i>{{ LEVEL_TXT[al.level][1] }}</span><b>{{ al.clinic }}</b><span class="mono muted">{{ al.created_at|dt('%d %b %H:%M') }}</span>
+          <span class="sg-st {{ al.status }}">{{ {'asked': 'Waiting for a doctor', 'covered': 'Covered', 'uncovered': 'No doctor free'}[al.status] }}</span></div>
+        <p>{{ al.reason[0]|upper }}{{ al.reason[1:] }}</p>
+        {% if al.covered_by %}<p class="ok-t">Extra session: {{ al.covered_by }}</p>{% endif %}
+        {% for r in al.replies %}<p class="muted sg-rep">{{ r.name }}: {{ "can't" if r.choice == 'no' else 'yes, ' ~ r.choice }}</p>{% endfor %}
+        {% if al.status == 'asked' %}
+        <form method="post" action="{{ url_for('surge_cover', aid=al.id) }}" class="sg-cover">
+          <span class="muted">Doctor agreed by phone?</span>
+          <select name="pid" aria-label="Doctor">{% for d in al.doctors %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select>
+          <select name="day" aria-label="Day"><option value="{{ al.session_day }}">{{ al.session_day }} evening</option></select>
+          <button class="btn small">{{ ui.icon('check') }}Open 5-8 pm slots</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted sg-pad">No alerts yet. Alerts are raised for departments on Alert or Crisis, at most once every 3 days unless it gets worse.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Doctors on Telegram</h2><span class="mono muted">{{ docs|selectattr('linked')|list|length }}/{{ docs|length }} connected</span></div>
+    {% if not bot %}<p class="muted sg-pad">Connect the Telegram bot on the Messages page first. Then each doctor gets a personal link here.</p>{% endif %}
+    <ul class="sg-docs">
+      {% for d in docs %}
+      <li>
+        <span class="sg-dn"><b>{{ d.p.name }}</b><span class="muted">{{ d.p.clinic }}</span></span>
+        {% if d.linked %}<span class="ok-t sg-conn"><span class="dot ok"></span>Connected</span>
+        {% elif bot %}
+          {% set link = 'https://t.me/' ~ bot ~ '?start=dr_' ~ d.token %}
+          <button type="button" class="btn small sg-copy" data-link="{{ link }}">{{ ui.icon('send') }}Copy link</button>
+        {% else %}<span class="muted">Not connected</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="muted sg-pad sg-small">Send each doctor their own link. They tap it, press Start, and get alerts for their department plus a forecast every Sunday morning. Alert buttons let them open an extra evening session with one tap.</p>
+  </section>
+</div>
+
+<section class="card" id="rules">
+  <form method="post" action="{{ url_for('surge_rules') }}">
+    <div class="card-head"><h2>Weather and season rules</h2><button class="btn small go">{{ ui.icon('check') }}Save rules</button></div>
+    <p class="muted sg-pad sg-small">Agree these with your doctors. A rule on its own only puts a department on Watch; it needs a real rise in visits to become an Alert.</p>
+    <table class="stack-sm sg-rules">
+      <tr><th>On</th><th>Rule</th><th>When</th><th>Departments it watches</th><th class="num">Warn days ahead</th></tr>
+      {% for r in rules %}
+      <tr>
+        <td data-l="On"><input type="checkbox" name="{{ r.id }}_on" {{ 'checked' if r.on }} aria-label="{{ r.en }} on"></td>
+        <td data-l="Rule"><b>{{ r.en }}</b><div class="muted">{{ r.bn }}</div></td>
+        <td data-l="When" class="sg-when">
+          {% if r.kind == 'rain_heat' %}≥ <input name="{{ r.id }}_rain_mm" value="{{ r.rain_mm|round|int }}" class="im-in mono" type="number"> mm rain in 14 days, high ≥ <input name="{{ r.id }}_tmax" value="{{ r.tmax|round|int }}" class="im-in mono" type="number">°C, humidity ≥ <input name="{{ r.id }}_humidity" value="{{ r.humidity|round|int }}" class="im-in mono" type="number">%
+          {% elif r.kind == 'cold' %}a night at or below <input name="{{ r.id }}_tmin" value="{{ r.tmin|round|int }}" class="im-in mono" type="number">°C in the next 7 days
+          {% elif r.kind == 'heat' %}a day at or above <input name="{{ r.id }}_tmax" value="{{ r.tmax|round|int }}" class="im-in mono" type="number">°C in the next 7 days
+          {% elif r.kind == 'heavy_rain' %}≥ <input name="{{ r.id }}_rain_mm" value="{{ r.rain_mm|round|int }}" class="im-in mono" type="number"> mm rain over 3 days
+          {% else %}months {{ r.months|join(', ') }}{% endif %}
+        </td>
+        <td data-l="Departments"><div class="sg-cl">{% for c in CLINICS %}<label><input type="checkbox" name="{{ r.id }}_c_{{ c }}" {{ 'checked' if c in r.clinics }}>{{ c }}</label>{% endfor %}</div></td>
+        <td data-l="Warn days ahead" class="num"><input name="{{ r.id }}_lead" value="{{ r.lead|round|int }}" class="im-in mono" type="number" min="0" max="30" aria-label="Days ahead"></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </form>
+</section>
+<script>
+document.querySelectorAll('.sg-copy').forEach(b => b.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(b.dataset.link); b.lastChild.textContent = 'Copied'; }
+  catch (e) { prompt('Copy this link and send it to the doctor:', b.dataset.link); }
+}));
+</script>
+{% endblock %}

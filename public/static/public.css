@@ -208,3 +208,5 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
   .tgw-panel { width: calc(100vw - 32px); }
 }
 @media (prefers-reduced-motion: reduce) { .tgw-panel { animation: none; } }
+.pub-busy { display: grid; gap: 2px; padding: 12px 16px; margin: 0 0 16px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 15px; }
+.pub-busy span { color: #6e4a1c; font-size: 14px; }

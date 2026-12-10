@@ -570,7 +570,21 @@ class CommsAgent:
         return f"{answered} answered, {routed} routed to staff, {packs} discharge packs, {due} messages sent"
 
 
-AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent())}
+SURGE_SEND = None   # set by the app: send(chat_id, text, inline_keyboard) on Telegram
+
+
+class SurgeAgent:
+    key = "surge"
+    name = "Surge Radar"
+    summary = "Predicts department pressure from visits, last year's curve, weather and season; warns doctors and proposes a playbook"
+    ai_role = None
+
+    def run(self, con):
+        import surge
+        return surge.run(con, send=SURGE_SEND)
+
+
+AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent())}
 
 
 # ------------------------------------------------------------------ human actions
@@ -604,6 +618,18 @@ def resolve(con, exc_id, decision, actor="staff"):
     if t == "po":
         db.write(con, actor, "UPDATE purchase_orders SET status=? WHERE id=?",
                  ("ordered" if decision == "approve" else "rejected", action["po_id"]))
+    elif t == "surge_stock" and decision == "approve":
+        made = []
+        for iid in action.get("items", []):
+            it = con.execute("SELECT * FROM inventory WHERE id=?", (iid,)).fetchone()
+            if it:
+                cur = db.write(con, actor, "INSERT INTO purchase_orders (item_id, qty, total, status, created_by, created_at) VALUES (?,?,?,?,?,?)",
+                               (it["id"], it["reorder_qty"], it["reorder_qty"] * it["unit_cost"], "ordered", actor, iso(now())))
+                log(con, actor, "ordered", "purchase_orders", cur.lastrowid, f"{it['reorder_qty']} × {it['item']} (surge playbook)")
+                made.append(it["item"])
+        db.write(con, actor, "UPDATE exceptions SET status='approved', resolved_by=?, resolved_at=? WHERE id=?", (actor, iso(now()), exc_id))
+        log(con, actor, "approved", "exceptions", exc_id, e["summary"])
+        return f"Approved. {len(made)} orders placed"
     elif t == "bed_wait" and decision == "reject":
         db.write(con, actor, "UPDATE bed_requests SET status='cancelled' WHERE id=?", (action["request_id"],))
     elif t == "self_pay" and decision == "approve":

@@ -6,6 +6,12 @@
   <p>{{ 'ডাক্তার বেছে নিন, খালি সময় দেখুন, নাম আর মোবাইল নম্বর দিন। লাইনে দাঁড়াতে হবে না, সিরিয়াল কখন আসবে তাও দেখতে পাবেন।' if B else 'Pick a doctor, choose a free time, and give your name and mobile number. No queue at the counter, and you can see when your turn is coming.' }}</p>
 </section>
 
+{% if busy %}
+<div class="pub-busy" role="status">
+  <b>{{ 'এখন রোগীর চাপ বেশি:' if B else 'Busy right now:' }} {{ busy|join(', ') }}</b>
+  <span>{{ 'অনলাইনে সিরিয়াল নিয়ে আসুন, তাহলে কম অপেক্ষা করতে হবে। দিনের শেষের দিকে সাধারণত ভিড় কম থাকে।' if B else 'Book online before you come to wait less. Later in the day is usually quieter.' }}</span>
+</div>
+{% endif %}
 <form class="pub-need" method="get" action="{{ url_for('public.book') }}">
   <label for="need">{{ 'কোন ডাক্তার দেখাবেন বুঝতে পারছেন না? সমস্যাটা এক লাইনে লিখুন' if B else "Not sure which doctor? Describe the problem in one line" }}</label>
   <div class="pub-row">

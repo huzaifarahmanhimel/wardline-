@@ -271,6 +271,7 @@ Actions (staff will confirm before anything happens):
 - reply_message {"name": "...", "text": "<the reply, in the language they want sent>"} / mark_handled {"name": "..."} / take_over {"name": "...", "back": true|false}
 - list_decisions {} / approve_decision {"number": n} / reject_decision {"number": n}   items waiting on the Needs a person page
 - help {}   what can I say
+- surge {}   which departments are under pressure / crisis / dengue load
 - impact {"month": true|false}   how much time or money the agents saved
 - patient_info {"name": "<6-digit MRN>"}   the user says only a patient's number
 Every "name" above may instead be the patient's unique number (MRN, 6 digits like 204177). Keep it as digits.

@@ -567,6 +567,134 @@ def _serial_after(resp):
     return resp
 
 
+def _chart(points, w, h, lo, hi, pad=4, left=None):
+    """SVG path for a list of numbers (None = gap) scaled into w x h."""
+    if hi <= lo:
+        hi = lo + 1
+    left = pad if left is None else left
+    n = max(1, len(points) - 1)
+    out, pen = [], "M"
+    for i, v in enumerate(points):
+        if v is None:
+            pen = "M"
+            continue
+        x = left + (w - left - pad) * i / n
+        y = h - pad - (h - 2 * pad) * (v - lo) / (hi - lo)
+        out.append(f"{pen}{x:.1f},{y:.1f}")
+        pen = "L"
+    return " ".join(out)
+
+
+@app.route("/surge")
+def surge_page():
+    import surge
+    con = db.connect()
+    res = surge.analyse(con)
+    sel = next((a for a in res if a["clinic"] == request.args.get("d")), res[0])
+    wx = surge.weather(con)
+    sig = surge.signals(con, wx)
+    # charts
+    for a in res:
+        if not a.get("enough"):
+            continue
+        hist = [x["v"] for x in a["hist"][-28:]]
+        fc = [x["v"] for x in a["forecast"]]
+        vals = [v for v in hist + fc if v is not None] + [a["usual"]]
+        lo, hi = 0, max(vals) * 1.1
+        a["spark_hist"] = _chart(hist + [None] * len(fc), 220, 48, lo, hi)
+        a["spark_fc"] = _chart([None] * (len(hist) - 1) + [hist[-1]] + fc, 220, 48, lo, hi)
+    if sel.get("enough"):
+        hist = [x["v"] for x in sel["hist"]]
+        fc = [x["v"] for x in sel["forecast"]]
+        vals = [v for v in hist + fc if v is not None] + [sel["usual"]]
+        hi = max(vals) * 1.15
+        W, H = 720, 240
+        L = 36
+        sel["big_hist"] = _chart(hist + [None] * len(fc), W, H, 0, hi, 12, L)
+        sel["big_fc"] = _chart([None] * (len(hist) - 1) + [hist[-1]] + fc, W, H, 0, hi, 12, L)
+        y_usual = H - 12 - (H - 24) * sel["usual"] / hi
+        sel["usual_y"] = round(y_usual, 1)
+        total = len(hist) + len(fc) - 1
+        sel["today_x"] = round(L + (W - L - 12) * (len(hist) - 1) / total, 1)
+        sel["ticks"] = [{"x": round(L + (W - L - 12) * i / total, 1), "label": (sel["hist"] + sel["forecast"])[i]["d"].strftime("%d %b")}
+                        for i in range(0, total + 1, 14)]
+        sel["ymax"] = round(hi)
+        sel["grid"] = [{"y": round(H - 12 - (H - 24) * f, 1), "v": round(hi * f)} for f in (0.25, 0.5, 0.75)]
+    alerts = [dict(r) for r in con.execute("SELECT * FROM surge_alerts ORDER BY id DESC LIMIT 8")]
+    for al in alerts:
+        al["replies"] = [dict(r) for r in con.execute("SELECT r.*, p.name FROM surge_replies r JOIN providers p ON p.id=r.provider_id WHERE alert_id=? ORDER BY r.id",
+                                                     (al["id"],))]
+        al["doctors"] = [dict(r) for r in con.execute("SELECT id, name FROM providers WHERE clinic=?", (al["clinic"],))]
+    docs = []
+    for p in con.execute("SELECT * FROM providers ORDER BY clinic"):
+        link = surge.doctor_link(con, p["id"], actor())
+        docs.append({"p": p, "linked": bool(link["chat_id"]), "token": link["token"], "at": link["linked_at"]})
+    con.commit()
+    bot = tg_bot_name() if tg_token() else None
+    rl = surge.rules(con)
+    src = surge.source(con)
+    con.close()
+    return render_template("surge.html", res=res, sel=sel, wx=wx, sig=sig, alerts=alerts, docs=docs, bot=bot, rules=rl, src=src,
+                           CLINICS=surge.CLINICS, LEVEL_TXT=surge.LEVEL_TXT, reason=surge.reason, today=date.today())
+
+
+@app.post("/surge/rules")
+def surge_rules():
+    import surge
+    con = db.connect()
+    out = []
+    f = request.form
+    for r in surge.DEFAULT_RULES:
+        k = r["id"]
+        x = {"id": k, "on": bool(f.get(f"{k}_on")), "clinics": [c for c in surge.CLINICS if f.get(f"{k}_c_{c}")]}
+        for fld, lo, hi in (("rain_mm", 0, 1000), ("tmax", 0, 50), ("tmin", -5, 40), ("humidity", 0, 100), ("lead", 0, 30)):
+            if fld in r:
+                try:
+                    x[fld] = min(hi, max(lo, float(f.get(f"{k}_{fld}"))))
+                except (TypeError, ValueError):
+                    x[fld] = r[fld]
+        out.append(x)
+    surge.put_setting(con, actor(), "surge_rules", out)
+    db.log(con, actor(), "updated", "settings", None, "Surge Radar rules")
+    con.commit()
+    con.close()
+    flash("Rules saved. Press Check now to apply them")
+    return redirect(url_for("surge_page") + "#rules")
+
+
+@app.post("/surge/source")
+def surge_source():
+    import surge
+    con = db.connect()
+    new = "live" if surge.source(con) == "demo" else "demo"
+    surge.put_setting(con, actor(), "surge_source", new)
+    if new == "live":
+        surge.rollup_live(con, "staff")
+    db.log(con, actor(), "updated", "settings", None, f"Surge Radar now uses {'real appointment data' if new == 'live' else 'demo history'}")
+    con.commit()
+    con.close()
+    flash("Using your real appointment data" if new == "live" else "Using the demo history")
+    return redirect(url_for("surge_page"))
+
+
+@app.post("/surge/alert/<int:aid>/cover")
+def surge_cover(aid):
+    """A doctor agreed by phone or in person: open the evening session on their behalf."""
+    import surge
+    con = db.connect()
+    pid = request.form.get("pid", type=int)
+    day = request.form.get("day") or ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not pid:
+        con.close()
+        flash("Pick a doctor and a day")
+        return redirect(url_for("surge_page"))
+    n = surge.record_reply(con, aid, pid, day, actor())
+    con.commit()
+    con.close()
+    flash(f"Evening session opened: {n} slots")
+    return redirect(url_for("surge_page") + "#alerts")
+
+
 @app.route("/impact", methods=["GET", "POST"])
 def impact():
     """Agent impact: the work the agents did, turned into staff hours and money with the hospital's own estimates."""
@@ -1644,6 +1772,15 @@ def voice_briefing(con):
     t = date.today().isoformat()
     q = lambda sql, *p: con.execute(sql, p).fetchone()[0]
     out = []
+    try:
+        import surge
+        hot = [a for a in surge.analyse(con) if a.get("lvl", 0) >= 2]
+        if hot:
+            names_bn = ", ".join(surge.CLINIC_BN[a["clinic"]] for a in hot)
+            names_en = ", ".join(a["clinic"] for a in hot)
+            out.append((f"রোগীর চাপ বাড়ছে: {names_bn}। বিস্তারিত Surge Radar এ", f"Patient load is rising in {names_en}. See Surge Radar", "surge alert"))
+    except Exception:
+        pass
     n = q("SELECT COUNT(*) FROM exceptions WHERE status='open'")
     if n:
         out.append((f"{bn_num(n)}টা সিদ্ধান্ত আপনার অনুমোদনের অপেক্ষায়", f"{n} decisions are waiting for sign-off", f"{n} to sign off"))
@@ -1724,7 +1861,7 @@ def voice_ask():
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
     FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds", "place_one",
-            "appointments_today", "briefing", "patient_info", "impact"}
+            "appointments_today", "briefing", "patient_info", "impact", "surge"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:
@@ -1820,6 +1957,29 @@ def tg_send(chat_id, reply):
     return tg_call("sendMessage", {"chat_id": chat_id, "text": reply["text"], "reply_markup": markup})
 
 
+_tg_updates_ok = {}
+
+
+def tg_allow_buttons():
+    """Doctors answer surge alerts with buttons. Older setups only asked Telegram for text messages, so widen that once."""
+    tok = tg_token()
+    if not tok or _tg_updates_ok.get(tok):
+        return
+    info = tg_call("getWebhookInfo", {}, timeout=4).get("result") or {}
+    allowed = info.get("allowed_updates") or []
+    if info.get("url") and allowed and "callback_query" not in allowed:
+        tg_call("setWebhook", {"url": info["url"], "secret_token": tg_secret(), "allowed_updates": ["message", "callback_query"]}, timeout=5)
+    _tg_updates_ok[tok] = True
+
+
+def tg_send_kb(chat_id, text, keyboard=None):
+    tg_allow_buttons()
+    payload = {"chat_id": chat_id, "text": text}
+    if keyboard:
+        payload["reply_markup"] = keyboard
+    return tg_call("sendMessage", payload)
+
+
 def tg_hook_url():
     """Always point Telegram at the public production address. Per-deployment Vercel links are locked behind a login."""
     prod = (os.environ.get("TELEGRAM_PUBLIC_URL") or os.environ.get("VERCEL_PROJECT_PRODUCTION_URL") or "").strip().rstrip("/")
@@ -1871,11 +2031,15 @@ def telegram_hook():
     if not tg_token() or request.headers.get("X-Telegram-Bot-Api-Secret-Token") != tg_secret():
         return ("forbidden", 403)
     up = request.get_json(silent=True) or {}
+    if up.get("callback_query"):
+        return surge_button(up["callback_query"])
     msg = up.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     if not chat_id or (msg.get("chat") or {}).get("type") != "private":
         return jsonify(ok=True)
     text = msg.get("text") or ((msg.get("contact") or {}).get("phone_number")) or ""
+    if surge_doctor_chat(chat_id, text):
+        return jsonify(ok=True)
     if not text:
         tg_send(chat_id, {"text": "Please send text. লেখা পাঠান।"})
         return jsonify(ok=True)
@@ -1893,6 +2057,77 @@ def telegram_hook():
     return jsonify(ok=True)
 
 
+def surge_doctor_chat(chat_id, text):
+    """Doctors' chats: linking with /start dr_TOKEN, and anything they type later. Returns True if handled."""
+    import surge
+    con = db.connect()
+    try:
+        m = re.match(r"^/start\s+dr_([a-f0-9]{8})$", text or "")
+        if m:
+            d = surge.link_doctor(con, m.group(1), chat_id)
+            con.commit()
+            tg_send(chat_id, {"text": f"আপনি {d['name']} ({surge.CLINIC_BN.get(d['clinic'], d['clinic'])}) হিসেবে যুক্ত হয়েছেন। "
+                                      f"আপনার বিভাগে রোগীর চাপ বাড়ার সম্ভাবনা দেখলে এখানে জানাবো, আর রবিবার সকালে সপ্তাহের পূর্বাভাস পাঠাবো।\n\n"
+                                      f"You're connected as {d['name']}. You'll get surge alerts for your department here, and a weekly forecast on Sundays."}
+                    if d else {"text": "এই লিংকটা আর কাজ করছে না। হাসপাতালের অ্যাডমিনের কাছ থেকে নতুন লিংক নিন। / This link is no longer valid."})
+            tg_allow_buttons()
+            return True
+        d = surge.doctor_of_chat(con, chat_id)
+        if d:
+            summary = surge.summary(con, True)
+            tg_send(chat_id, {"text": "এই চ্যাটে শুধু রোগীর চাপের সতর্কতা আসে। এখনকার অবস্থা: " + summary})
+            return True
+        return False
+    finally:
+        con.close()
+
+
+def surge_button(cq):
+    """A doctor tapped a button under a surge alert."""
+    import surge
+    data = cq.get("data") or ""
+    chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+    m = re.match(r"^sg:(\d+):(no|\d{4}-\d{2}-\d{2})$", data)
+    answer, edit = "", ""
+    con = db.connect()
+    try:
+        d = surge.doctor_of_chat(con, chat_id) if chat_id else None
+        al = con.execute("SELECT * FROM surge_alerts WHERE id=?", (int(m.group(1)),)).fetchone() if m else None
+        if not d or not al:
+            answer = "এই সতর্কতা আর চালু নেই।"
+        elif con.execute("SELECT 1 FROM surge_replies WHERE alert_id=? AND provider_id=?", (al["id"], d["provider_id"])).fetchone():
+            answer = "আপনার উত্তর আগেই পেয়েছি, ধন্যবাদ।"
+        elif m.group(2) != "no" and al["status"] == "covered":
+            surge.record_reply(con, al["id"], d["provider_id"], "no", f"staff:{d['name']}")
+            answer = "ধন্যবাদ! অন্য একজন ডাক্তার ইতিমধ্যে সেশনটা নিয়েছেন।"
+            edit = "✅ অন্য একজন ডাক্তার সেশনটা নিয়েছেন। ধন্যবাদ।"
+        else:
+            n = surge.record_reply(con, al["id"], d["provider_id"], m.group(2), f"staff:{d['name']}")
+            if m.group(2) == "no":
+                answer, edit = "ঠিক আছে, জানিয়ে দিলাম।", "❌ আপনি জানিয়েছেন পারবেন না। অ্যাডমিনকে জানানো হয়েছে।"
+            else:
+                day = date.fromisoformat(m.group(2))
+                answer = "ধন্যবাদ! স্লট খোলা হয়েছে।"
+                edit = (f"✅ ধন্যবাদ, ডাক্তার! {surge.DAYS_BN[day.weekday()]}বার {serial_bn(day.day)} তারিখ সন্ধ্যা ৫টা-৮টা বাড়তি OPD সেশনের {serial_bn(n)}টা স্লট খোলা হয়েছে। "
+                        f"রোগীরা এখন অনলাইনে আর টেলিগ্রামে বুক করতে পারবেন।")
+        con.commit()
+    except Exception:
+        app.logger.exception("surge button")
+        con.rollback()
+        answer = "কিছু একটা সমস্যা হয়েছে, আবার চেষ্টা করুন।"
+    finally:
+        con.close()
+    tg_call("answerCallbackQuery", {"callback_query_id": cq.get("id"), "text": answer[:190]}, timeout=4)
+    if edit and chat_id:
+        old = (cq.get("message") or {}).get("text") or ""
+        tg_call("editMessageText", {"chat_id": chat_id, "message_id": cq["message"]["message_id"], "text": (old + "\n\n" + edit)[:4000]}, timeout=4)
+    return jsonify(ok=True)
+
+
+def serial_bn(n):
+    return str(n).translate(str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯"))
+
+
 @app.post("/telegram/setup")
 def telegram_setup():
     """Point the Telegram bot at this site. Needs TELEGRAM_BOT_TOKEN and a public https address (Vercel)."""
@@ -1900,7 +2135,7 @@ def telegram_setup():
         flash("Add TELEGRAM_BOT_TOKEN in Vercel first, then redeploy")
         return redirect(url_for("messages"))
     url = tg_hook_url()
-    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message"], "drop_pending_updates": False})
+    r = tg_call("setWebhook", {"url": url, "secret_token": tg_secret(), "allowed_updates": ["message", "callback_query"], "drop_pending_updates": False})
     name = tg_bot_name()
     flash(f"Telegram connected to {url}. Patients can message @{name}" if r.get("ok") and name else f"Telegram said: {r.get('description', 'no answer')}")
     return redirect(url_for("messages"))
@@ -2040,6 +2275,10 @@ def reset():
     flash("Demo data reset")
     return redirect(url_for("overview"))
 
+
+# surge alerts go to doctors on Telegram
+import agents as _agents  # noqa: E402
+_agents.SURGE_SEND = lambda chat, text, kb=None: tg_send_kb(chat, text, kb) if tg_token() else None
 
 # the patient side: public booking page and live status pages (no login)
 from patient_site import bp as public_bp  # noqa: E402

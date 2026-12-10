@@ -542,7 +542,14 @@ def p_impact(con, a, r, B, H):
                + (f" Most from {top}." if top else "") + f" At this pace that's about {tk(x['per_month_money'], False)} a month.")
 
 
+def p_surge(con, a, r, B, H):
+    import surge
+    r["link"] = H["url_for"]("surge_page")
+    return say(r, B, surge.summary(con, True), surge.summary(con, False))
+
+
 PROPOSE = {
+    "surge": p_surge,
     "impact": p_impact,
     "patient_info": p_patient_info,
     "cancel_visit": p_visit("cancel_visit"), "no_show": p_visit("no_show"), "move_visit": p_visit("move_visit"), "missed_all": p_missed_all,
