@@ -14,42 +14,24 @@
   <aside class="side">
     <a class="logo" href="{{ url_for('overview') }}"><span class="logo-mark"></span>Wardline</a>
     <div class="navs">
-    <nav class="nav">
-      <a href="{{ url_for('overview') }}" class="{{ 'on' if here == 'overview' }}">{{ ui.icon('grid') }}<span class="lbl">Overview</span></a>
-      <a href="{{ url_for('exceptions') }}" class="{{ 'on' if here == 'exceptions' }}">{{ ui.icon('alert') }}<span class="lbl">Needs a person</span>
-        {% if open_exceptions %}<span class="count hot">{{ open_exceptions }}</span>{% endif %}</a>
-    </nav>
-    <div class="nav-label">Operations</div>
-    <nav class="nav">
-      <a href="{{ url_for('patients') }}" class="{{ 'on' if here in ('patients', 'patient') }}">{{ ui.icon('user') }}<span class="lbl">Patients</span></a>
-      <a href="{{ url_for('schedule') }}" class="{{ 'on' if here == 'schedule' }}">{{ ui.icon('calendar') }}<span class="lbl">Appointments</span></a>
-      <a href="{{ url_for('ambulances') }}" class="{{ 'on' if here == 'ambulances' }}">{{ ui.icon('ambulance') }}<span class="lbl">Ambulances</span>{% if nav_amb %}<span class="count hot">{{ nav_amb }}</span>{% endif %}</a>
-      <a href="{{ url_for('beds') }}" class="{{ 'on' if here == 'beds' }}">{{ ui.icon('bed') }}<span class="lbl">Beds</span></a>
-      <a href="{{ url_for('staffing') }}" class="{{ 'on' if here == 'staffing' }}">{{ ui.icon('users') }}<span class="lbl">Staffing</span></a>
-      <a href="{{ url_for('supplies') }}" class="{{ 'on' if here == 'supplies' }}">{{ ui.icon('package') }}<span class="lbl">Supplies</span></a>
-      <a href="{{ url_for('followups') }}" class="{{ 'on' if here == 'followups' }}">{{ ui.icon('clock') }}<span class="lbl">Follow-up care</span></a>
-      <a href="{{ url_for('billing') }}" class="{{ 'on' if here == 'billing' }}">{{ ui.icon('receipt') }}<span class="lbl">Billing</span></a>
-      <a href="{{ url_for('packages') }}" class="{{ 'on' if here == 'packages' }}">{{ ui.icon('package') }}<span class="lbl">Billing packages</span></a>
-      <a href="{{ url_for('messages') }}" class="{{ 'on' if here == 'messages' }}">{{ ui.icon('message') }}<span class="lbl">Patient messages</span></a>
-    </nav>
-    <div class="nav-label">Administration</div>
-    <nav class="nav">
-      <a href="{{ url_for('payroll_page') }}" class="{{ 'on' if here in ('payroll_page', 'payroll_run') }}{{ ' locked' if not can_pay }}">{{ ui.icon('users') }}<span class="lbl">People and payroll</span>{% if not can_pay %}<span class="lock">Admin</span>{% endif %}</a>
-      <a href="{{ url_for('agr_list') }}" class="{{ 'on' if here in ('agr_list', 'agr_view', 'agr_new') }}{{ ' locked' if not can_agr }}">{{ ui.icon('file') }}<span class="lbl">Agreements</span>{% if not can_agr %}<span class="lock">Admin</span>{% endif %}</a>
-    </nav>
-    <div class="nav-label">Oversight</div>
-    <nav class="nav">
-      <a href="{{ url_for('chief_page') }}" class="{{ 'on' if here == 'chief_page' }}">{{ ui.icon('radar') }}<span class="lbl">Chief agent</span></a>
-      <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
-      <a href="{{ url_for('surge_page') }}" class="{{ 'on' if here == 'surge_page' }}">{{ ui.icon('radar') }}<span class="lbl">Surge Radar</span></a>
-      <a href="{{ url_for('impact') }}" class="{{ 'on' if here == 'impact' }}">{{ ui.icon('sparkle') }}<span class="lbl">Impact</span></a>
-      <a href="{{ url_for('audit') }}" class="{{ 'on' if here == 'audit' }}">{{ ui.icon('file') }}<span class="lbl">Audit log</span></a>
-    </nav>
+    {% macro nav_link(it) %}{% set n = nav_counts.get(it.ep) %}
+      <a href="{{ url_for(it.ep) }}" class="{{ 'on' if here in it.match }}{{ ' locked' if (it.ep.startswith('payroll') and not can_pay) or (it.ep.startswith('agr_') and not can_agr) }}" {{ 'aria-current=page' if here in it.match }}>{{ ui.icon(it.icon) }}<span class="lbl">{{ it.label }}</span>{% if n %}<span class="count {{ 'hot' if it.ep in ('exceptions', 'ambulances') }}">{{ n }}</span>{% endif %}</a>
+    {% endmacro %}
+    {% for title, items in nav_mine %}
+    {% if title %}<div class="nav-label">{{ title }}</div>{% endif %}
+    <nav class="nav">{% for it in items %}{{ nav_link(it) }}{% endfor %}</nav>
+    {% endfor %}
+    {% if nav_rest %}
+    {% set ns = namespace(on=false) %}{% for it in nav_rest %}{% if here in it.match %}{% set ns.on = true %}{% endif %}{% endfor %}{% set rest_on = ns.on %}
+    <button type="button" class="nav-more-btn" id="navMoreBtn" aria-expanded="{{ 'true' if rest_on else 'false' }}" aria-controls="navMore">
+      <span>Other pages</span><span class="mono">{{ nav_rest|length }}</span>{{ ui.icon('right') }}</button>
+    <nav class="nav nav-more {{ 'open' if rest_on }}" id="navMore">{% for it in nav_rest %}{{ nav_link(it) }}{% endfor %}</nav>
+    {% endif %}
     </div>
     {% if user %}
     <div class="me">
       <span class="av">{{ user.name|initials }}</span>
-      <div class="me-text"><div class="nm">{{ user.name }}</div><form method="post" action="{{ url_for('switch_role') }}"><select name="role" class="role-sw" aria-label="Switch role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == user.role }}>{{ r }}</option>{% endfor %}</select></form></div>
+      <div class="me-text"><div class="nm">{{ user.name }}</div><form method="post" action="{{ url_for('switch_role') }}" title="{{ role_hint.get(user.role, '') }}"><select name="role" class="role-sw" aria-label="Your role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == user.role }}>{{ r }}</option>{% endfor %}</select></form></div>
       <form method="post" action="{{ url_for('logout') }}"><button class="btn small quiet" title="Sign out">Sign out</button></form>
     </div>
     {% endif %}
@@ -130,5 +112,17 @@
 </section>
 <script src="{{ url_for('static', filename='voice.js', v=asset_v) }}" defer></script>
 {% endif %}
+<script>
+{
+  const btn = document.getElementById('navMoreBtn'), box = document.getElementById('navMore');
+  if (btn && box) {
+    let open = box.classList.contains('open');
+    try { if (!open && localStorage.getItem('wl-nav-more') === '1') open = true; } catch (e) {}
+    const set = v => { box.classList.toggle('open', v); btn.setAttribute('aria-expanded', v); };
+    set(open);
+    btn.addEventListener('click', () => { const v = !box.classList.contains('open'); set(v); try { localStorage.setItem('wl-nav-more', v ? '1' : '0'); } catch (e) {} });
+  }
+}
+</script>
 </body>
 </html>

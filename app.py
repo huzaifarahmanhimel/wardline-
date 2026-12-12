@@ -177,6 +177,48 @@ def _ago(s):
     return f"{m // 1440} d ago"
 
 
+# Sidebar: grouped by the job, and trimmed to the pages each role uses. Every other page stays one tap away under "Other pages".
+FD, NM, BL, AD = "Front desk", "Nurse manager", "Billing", "Admin"
+NAV = [
+    (None, [("overview", "Overview", "grid", (), "*"), ("exceptions", "Needs a person", "alert", (), "*")]),
+    ("Patients", [("patients", "Patients", "user", ("patient",), (FD, NM, BL)),
+                  ("schedule", "Appointments", "calendar", (), (FD, NM)),
+                  ("messages", "Patient messages", "message", (), (FD, NM)),
+                  ("followups", "Follow-up care", "clock", (), (FD, NM, BL)),
+                  ("ambulances", "Ambulances", "ambulance", (), (FD, NM))]),
+    ("Wards and stock", [("beds", "Beds", "bed", (), (FD, NM)),
+                         ("staffing", "Staffing", "users", (), (NM,)),
+                         ("supplies", "Supplies", "package", (), (NM, BL))]),
+    ("Money", [("billing", "Billing", "receipt", (), (BL,)),
+               ("packages", "Billing packages", "package", (), (BL,))]),
+    ("Administration", [("payroll_page", "People and payroll", "users", ("payroll_run",), (AD,)),
+                        ("agr_list", "Agreements", "file", ("agr_view", "agr_new"), (BL,))]),
+    ("Oversight", [("chief_page", "Chief agent", "radar", (), (NM,)),
+                   ("surge_page", "Surge Radar", "radar", (), (NM,)),
+                   ("agents_page", "Agents and permissions", "shield", (), ()),
+                   ("impact", "Impact", "sparkle", (), (BL,)),
+                   ("audit", "Audit log", "file", (), ())]),
+]
+ROLE_HINT = {FD: "Visits, beds and patient messages", NM: "Beds, staff, stock and follow-up",
+             BL: "Bills, packages and agreements", AD: "Every page"}
+
+
+def nav_for(role):
+    """Split the menu into the role's own pages (grouped) and the rest."""
+    mine, rest = [], []
+    for title, items in NAV:
+        keep = []
+        for ep, label, icon, also, roles in items:
+            it = {"ep": ep, "label": label, "icon": icon, "match": (ep,) + also}
+            if role == AD or roles == "*" or role in roles:
+                keep.append(it)
+            else:
+                rest.append(it)
+        if keep:
+            mine.append((title, keep))
+    return mine, rest
+
+
 @app.context_processor
 def _globals():
     con = db.connect()
@@ -185,10 +227,20 @@ def _globals():
         nav_amb = con.execute("SELECT COUNT(*) FROM amb_requests WHERE status='new'").fetchone()[0]
     except Exception:
         nav_amb = 0
+    counts = {"exceptions": open_exc, "ambulances": nav_amb}
+    try:
+        counts["messages"] = con.execute("SELECT COUNT(DISTINCT patient_id) FROM messages WHERE direction='in' AND status IN ('new','with front desk','with nurse')").fetchone()[0]
+        counts["beds"] = con.execute("SELECT COUNT(*) FROM bed_requests WHERE status='waiting'").fetchone()[0]
+        counts["supplies"] = con.execute("SELECT COUNT(*) FROM inventory WHERE on_hand < reorder_level").fetchone()[0]
+    except Exception:
+        pass
     con.close()
+    role = (session.get("user") or {}).get("role")
+    nav_mine, nav_rest = nav_for(role)
     return {"open_exceptions": open_exc, "nav_amb": nav_amb, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
             "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user"),
-            "can_pay": (session.get("user") or {}).get("role") in PAY_ROLES, "can_agr": (session.get("user") or {}).get("role") in AGR_ROLES, "roles": ROLES}
+            "can_pay": (session.get("user") or {}).get("role") in PAY_ROLES, "can_agr": (session.get("user") or {}).get("role") in AGR_ROLES, "roles": ROLES,
+            "nav_mine": nav_mine, "nav_rest": nav_rest, "nav_counts": counts, "role_hint": ROLE_HINT}
 
 
 def back(default="overview"):

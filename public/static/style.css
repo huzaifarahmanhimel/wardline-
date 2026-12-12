@@ -1804,3 +1804,15 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .sg-spark, .sg-chart path, .sg-chart .today { animation: none; stroke-dashoffset: 0; clip-path: none; }
   .sg-chart .sweep, .sg-lv i::after, .sg-wx .wet { animation: none; display: none; }
 }
+
+/* sidebar: role pages first, the rest folded */
+.nav-more-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; margin-top: 20px; padding: 0 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: color 150ms var(--ease); }
+.nav-more-btn:hover { color: var(--text); }
+.nav-more-btn .mono { margin-left: auto; }
+.nav-more-btn .icon { width: 14px; height: 14px; transition: transform 200ms var(--ease); }
+.nav-more-btn[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.nav-more { display: none; }
+.nav-more.open { display: flex; animation: o2in 220ms var(--ease) both; }
+.nav .count:not(.hot) { color: var(--muted); }
+.nav a:focus-visible, .nav-more-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 760px) { .nav-more-btn { display: none; } .nav-more { display: flex; } }
