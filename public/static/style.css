@@ -1522,4 +1522,11 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .copy-row input { flex: 1; min-width: 0; }
 .nav a.locked { opacity: .55; }
 .nav a .lock { margin-left: auto; font-size: 11px; color: var(--text-2); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
-.role-sw { font: inherit; font-size: 12px; color: var(--text-2); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 1px 4px; margin-top: 2px; max-width: 120px; }
+.role-sw { font: inherit; font-size: 12px; color: var(--text-2); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; margin-top: 4px; width: 100%; min-width: 108px; }
+.me .me-text { flex: 1; min-width: 0; }
+
+/* sidebar scrolls when the window is short or zoomed in */
+@media (min-width: 761px) {
+  .side { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .side > * { flex-shrink: 0; }
+}
