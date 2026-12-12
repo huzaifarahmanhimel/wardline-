@@ -1770,3 +1770,37 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .o2-line, .o2-dot { vector-effect: none; }
 .o2-chart { display: flex; flex-direction: column; justify-content: flex-end; }
 @media (max-width: 760px) { .o2-chart { min-height: 0; } .o2-bars { min-height: 170px; } }
+
+/* surge radar motion */
+.sg-depts > li { opacity: 0; transform: translateY(10px); animation: o2in .6s var(--ease) forwards; }
+.sg-depts > li:nth-child(1) { animation-delay: .02s } .sg-depts > li:nth-child(2) { animation-delay: .08s } .sg-depts > li:nth-child(3) { animation-delay: .14s }
+.sg-depts > li:nth-child(4) { animation-delay: .2s } .sg-depts > li:nth-child(5) { animation-delay: .26s } .sg-depts > li:nth-child(n+6) { animation-delay: .32s }
+.sg-dept { transition: transform .25s var(--ease), border-color .25s, background .25s; }
+.sg-dept:hover { transform: translateY(-3px); }
+.sg-spark { clip-path: inset(0 100% 0 0); animation: sgreveal 1.6s .35s cubic-bezier(.45,0,.25,1) forwards; }
+.sg-chart path.h { stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: sgdraw 1.8s .3s var(--ease) forwards; }
+@keyframes sgdraw { to { stroke-dashoffset: 0; } }
+@keyframes sgreveal { to { clip-path: inset(0 0 0 0); } }
+.sg-lv i { position: relative; }
+.lv-orange .sg-lv i::after, .sg-lv.lv-orange i::after, .lv-red .sg-lv i::after, .sg-lv.lv-red i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: inherit; animation: sgping 1.6s ease-out infinite; }
+@keyframes sgping { from { transform: scale(1); opacity: .8; } to { transform: scale(2.8); opacity: 0; } }
+.sg-chart path.f { clip-path: inset(0 100% 0 0); animation: sgreveal 1.1s 2s var(--ease) forwards; }
+.sg-chart .fz { opacity: 0; animation: o2fade .8s 1.8s reverse both; }
+@keyframes sgfz { to { opacity: 1; } }
+.sg-chart .fz { animation: sgfz .8s 1.8s forwards; }
+.sg-chart .today { stroke-dasharray: 240; stroke-dashoffset: 240; animation: sgdraw2 .6s 1.7s var(--ease) forwards; }
+@keyframes sgdraw2 { to { stroke-dashoffset: 0; } }
+.sg-chart .tl { opacity: 0; animation: sgfz .5s 2s forwards; }
+.sg-chart .sweep { fill: var(--accent); opacity: 0; animation: sgsweep 4s 3.2s ease-in-out infinite; }
+@keyframes sgsweep { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: .5; } 90% { opacity: .5; } 100% { transform: translateX(var(--w)); opacity: 0; } }
+.sg-wx li, .sg-sig li, .sg-facts > div { opacity: 0; transform: translateY(6px); animation: o2in .5s var(--ease) forwards; }
+.sg-wx li:nth-child(1) { animation-delay: .3s } .sg-wx li:nth-child(2) { animation-delay: .36s } .sg-wx li:nth-child(3) { animation-delay: .42s }
+.sg-wx li:nth-child(4) { animation-delay: .48s } .sg-wx li:nth-child(5) { animation-delay: .54s } .sg-wx li:nth-child(6) { animation-delay: .6s } .sg-wx li:nth-child(n+7) { animation-delay: .66s }
+.sg-facts > div:nth-child(1) { animation-delay: 1s } .sg-facts > div:nth-child(2) { animation-delay: 1.08s } .sg-facts > div:nth-child(3) { animation-delay: 1.16s } .sg-facts > div:nth-child(n+4) { animation-delay: 1.24s }
+.sg-sig li { animation-delay: .8s; } .sg-sig li + li { animation-delay: .95s; }
+.sg-wx .wet { animation: o2blink 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .sg-depts > li, .sg-wx li, .sg-sig li, .sg-facts > div, .sg-chart .fz, .sg-chart .tl { opacity: 1; transform: none; animation: none; }
+  .sg-spark, .sg-chart path, .sg-chart .today { animation: none; stroke-dashoffset: 0; clip-path: none; }
+  .sg-chart .sweep, .sg-lv i::after, .sg-wx .wet { animation: none; display: none; }
+}

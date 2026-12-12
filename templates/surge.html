@@ -23,7 +23,7 @@
     <a href="{{ url_for('surge_page', d=a.clinic) }}" class="card sg-dept lv-{{ a.level }} {{ 'on' if a.clinic == sel.clinic }}">
       <div class="sg-top"><span class="sg-lv"><i></i>{{ LEVEL_TXT[a.level][1] }}</span><span class="sg-name">{{ a.clinic }}</span></div>
       {% if a.enough %}
-      <div class="sg-fig num">{{ '%+d'|format(((a.ratio_next - 1) * 100)|round|int) }}%<small>next 7 days vs usual</small></div>
+      <div class="sg-fig num" data-pct>{{ '%+d'|format(((a.ratio_next - 1) * 100)|round|int) }}%<small>next 7 days vs usual</small></div>
       <svg class="sg-spark" viewBox="0 0 220 48" preserveAspectRatio="none" aria-hidden="true">
         <path class="h" d="{{ a.spark_hist }}"/><path class="f" d="{{ a.spark_fc }}"/>
       </svg>
@@ -50,7 +50,8 @@
         <rect class="fz" x="{{ sel.today_x }}" y="0" width="{{ 708 - sel.today_x }}" height="240"/>
         <line class="today" x1="{{ sel.today_x }}" x2="{{ sel.today_x }}" y1="8" y2="232"/>
         <text class="tl" x="{{ sel.today_x + 6 }}" y="20">forecast</text>
-        <path class="h" d="{{ sel.big_hist }}"/><path class="f" d="{{ sel.big_fc }}"/>
+        <path class="h" pathLength="1" d="{{ sel.big_hist }}"/><path class="f" d="{{ sel.big_fc }}"/>
+        <rect class="sweep" x="{{ sel.today_x }}" y="0" width="2" height="240" style="--w:{{ 708 - sel.today_x }}px"/>
       </svg>
       <div class="sg-ticks">{% for t in sel.ticks %}<span style="left:{{ (t.x / 720 * 100)|round(2) }}%">{{ t.label }}</span>{% endfor %}</div>
     </div>
@@ -160,5 +161,15 @@ document.querySelectorAll('.sg-copy').forEach(b => b.addEventListener('click', a
   try { await navigator.clipboard.writeText(b.dataset.link); b.lastChild.textContent = 'Copied'; }
   catch (e) { prompt('Copy this link and send it to the doctor:', b.dataset.link); }
 }));
+</script>
+<script>
+{
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('[data-pct]').forEach(el => {
+    const node = el.firstChild, m = node && node.nodeValue.match(/([+-]?)(\d+)%/); if (!m) return;
+    const end = +m[2], sign = m[1], t0 = performance.now() + 150;
+    (function f(now) { const p = Math.max(0, Math.min(1, (now - t0) / 900)), e = 1 - Math.pow(1 - p, 3);
+      node.nodeValue = sign + Math.round(end * e) + '%'; if (p < 1) requestAnimationFrame(f); })(performance.now());
+  });
+}
 </script>
 {% endblock %}
