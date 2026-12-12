@@ -2922,6 +2922,53 @@ def agents_page():
     return render_template("agents.html", perms=PERMISSIONS, last=last)
 
 
+@app.get("/chief")
+def chief_page():
+    import chief
+    con = db.connect()
+    p = chief.plan(con, AGENTS)
+    con.close()
+    return render_template("chief.html", plan=p, snap=p["snapshot"], groups=chief.GROUPS,
+                           names={k: a.name for k, a in AGENTS.items()})
+
+
+@app.post("/chief/plan")
+def chief_plan():
+    import chief
+    con = db.connect()
+    p = chief.plan(con, AGENTS)
+    db.log(con, "chief", "planned run", "agents", None,
+           f"for {actor().replace('staff:', '')}: " + " > ".join(s["key"] for s in p["steps"]))
+    con.commit(); con.close()
+    session["chief_run"] = [s["key"] for s in p["steps"]]
+    return jsonify(p)
+
+
+@app.post("/chief/step/<key>")
+def chief_step(key):
+    import chief
+    if key not in AGENTS or key not in session.get("chief_run", []):
+        return jsonify({"key": key, "status": "blocked", "msg": "Not in the current plan", "flags": []}), 400
+    con = db.connect()
+    r = chief.run_step(con, AGENTS, key, run_agent)
+    con.close()
+    done = session.get("chief_done", []) + [r]
+    session["chief_done"] = done[-12:]
+    return jsonify(r)
+
+
+@app.post("/chief/finish")
+def chief_finish():
+    import chief
+    con = db.connect()
+    found = chief.conflicts(con, actor())
+    chief.log_run(con, actor(), session.pop("chief_done", []), found)
+    session.pop("chief_run", None)
+    n = con.execute("SELECT COUNT(*) FROM exceptions WHERE status='open'").fetchone()[0]
+    con.close()
+    return jsonify({"conflicts": found, "open_exc": n})
+
+
 @app.post("/agents/<key>/run")
 def agent_run(key):
     if key != "all" and key not in AGENTS:

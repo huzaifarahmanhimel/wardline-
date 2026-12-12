@@ -39,6 +39,7 @@
     </nav>
     <div class="nav-label">Oversight</div>
     <nav class="nav">
+      <a href="{{ url_for('chief_page') }}" class="{{ 'on' if here == 'chief_page' }}">{{ ui.icon('radar') }}<span class="lbl">Chief agent</span></a>
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
       <a href="{{ url_for('surge_page') }}" class="{{ 'on' if here == 'surge_page' }}">{{ ui.icon('radar') }}<span class="lbl">Surge Radar</span></a>
       <a href="{{ url_for('impact') }}" class="{{ 'on' if here == 'impact' }}">{{ ui.icon('sparkle') }}<span class="lbl">Impact</span></a>
@@ -62,7 +63,7 @@
   <main class="main">
     <div class="top">
       <span class="crumb">{{ today.strftime('%A %d %B %Y') }}</span>
-      <div class="row-actions">{% block top_actions %}{{ ui.run('all', 'Run all agents', 'btn primary') }}{% endblock %}</div>
+      <div class="row-actions">{% block top_actions %}<a class="btn primary" href="{{ url_for('chief_page') }}#run">{{ ui.icon('play') }}Run all agents</a>{% endblock %}</div>
     </div>
     <div class="page">
       {% for m in get_flashed_messages() %}

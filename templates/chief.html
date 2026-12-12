@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}Chief agent{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('agents_page') }}">Agents and permissions</a>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Chief agent</h1>
+  <p class="sub">One press runs every agent in the order the hospital needs right now. Watch each one work, see what it did, and anything that clashes goes to Needs a person. The Chief agent never approves, pays or signs.</p>
+</div></div>
+
+<div class="ch-stage" id="stage">
+  <div class="ch-top">
+    <div class="ch-snap" id="snap">
+      {% for k, lbl in [('beds_free','beds free'),('waiting_bed','waiting for a bed'),('low_stock','supplies low'),('inbox','new messages'),('amb_open','ambulance calls'),('open_exc','need a person')] %}
+      <div class="ch-chip"><b class="mono" data-k="{{ k }}">{{ snap[k] }}</b><span>{{ lbl }}</span></div>
+      {% endfor %}
+    </div>
+    <div class="ch-status mono" id="status">Ready · {{ plan.steps|length }} agents planned</div>
+  </div>
+
+  <div class="ch-net"><svg id="net" viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Chief agent and the agents it runs">
+    <defs>
+      <radialGradient id="orbFill" cx="38%" cy="34%" r="70%">
+        <stop offset="0" stop-color="#eaffc4"/><stop offset=".45" stop-color="#bef264"/><stop offset="1" stop-color="#3f5a14"/>
+      </radialGradient>
+      <radialGradient id="halo" r="50%"><stop offset="0" stop-color="#bef264" stop-opacity=".16"/><stop offset="1" stop-color="#bef264" stop-opacity="0"/></radialGradient>
+      <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+    </defs>
+    <circle cx="190" cy="350" r="230" fill="url(#halo)"/>
+    <circle cx="190" cy="350" r="170" fill="none" stroke="rgba(237,237,237,.05)"/>
+    <g id="links"></g>
+    <g id="sparks"></g>
+    <g id="orb" class="ch-orb" tabindex="0" role="button" aria-label="Run all agents">
+      <g class="ring r1"><circle cx="190" cy="350" r="92" fill="none" stroke="#bef264" stroke-opacity=".35" stroke-dasharray="2 7"/></g>
+      <g class="ring r2"><circle cx="190" cy="350" r="78" fill="none" stroke="#bef264" stroke-opacity=".5" stroke-dasharray="26 10 4 10"/></g>
+      <circle class="core-glow" cx="190" cy="350" r="56" fill="#bef264" opacity=".25" filter="url(#soft)"/>
+      <circle cx="190" cy="350" r="50" fill="url(#orbFill)"/>
+      <text x="190" y="215" text-anchor="middle" class="ch-orb-t">Chief agent</text>
+      <text x="190" y="236" text-anchor="middle" class="ch-orb-s" id="orbSub">Press to run all</text>
+      <text x="190" y="478" text-anchor="middle" class="ch-orb-s mono" id="orbCount">0 / {{ plan.steps|length }}</text>
+    </g>
+    <g id="groups"></g>
+    <g id="nodes"></g>
+  </svg></div>
+
+  <div class="ch-bottom">
+    <section class="ch-feed">
+      <div class="ch-feed-h">Plan and results</div>
+      <ol id="feed">
+        {% for s in plan.steps %}<li data-key="{{ s.key }}"><span class="dot"></span><b>{{ names[s.key] }}</b><span class="why">{{ s.why }}</span><span class="res"></span></li>{% endfor %}
+        {% for s in plan.skip %}<li class="skip" data-key="{{ s.key }}"><span class="dot"></span><b>{{ names[s.key] }}</b><span class="why">Skipped: {{ s.why }}</span></li>{% endfor %}
+      </ol>
+    </section>
+    <section class="ch-side">
+      <div class="ch-feed-h">Conflicts</div>
+      <div id="conf" class="muted">Shows after a run.</div>
+      <div class="ch-rules">
+        <div>Writes only its log and Needs-a-person notes</div>
+        <div>Never approves, pays or signs</div>
+        <div>Each agent keeps its own permissions</div>
+      </div>
+      <a class="btn small" id="toLog" href="{{ url_for('audit') }}">Open audit log</a>
+    </section>
+  </div>
+</div>
+
+<script>
+const GROUPS = {{ groups|tojson }}, NAMES = {{ names|tojson }}, PLAN = {{ plan|tojson }};
+const URL_PLAN = "{{ url_for('chief_plan') }}", URL_STEP = "{{ url_for('chief_step', key='KEY') }}", URL_DONE = "{{ url_for('chief_finish') }}";
+const CSRF = document.querySelector('meta[name=csrf-token]')?.content || '';
+const NS = 'http://www.w3.org/2000/svg', $ = id => document.getElementById(id);
+const O = {x: 190, y: 350};
+function el(t, a, p) { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+
+/* layout: groups in the middle column, agents on an arc at the right */
+const allKeys = GROUPS.flatMap(g => g[2]);
+const G = {}, N = {}, L = {};
+GROUPS.forEach((g, i) => { G[g[0]] = {x: 520, y: 140 + i * 140, name: g[1], keys: g[2]}; });
+allKeys.forEach((k, i) => {
+  const t = (i + .5) / allKeys.length, ang = (t - .5) * 1.9;
+  N[k] = {x: 700 + Math.cos(ang) * 330 - 120, y: 350 + Math.sin(ang) * 330, key: k};
+});
+function curve(a, b) { const mx = (a.x + b.x) / 2; return `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`; }
+
+const links = $('links'), groups = $('groups'), nodes = $('nodes');
+for (const gk in G) {
+  const g = G[gk];
+  L['o-' + gk] = el('path', {d: curve(O, {x: g.x - 92, y: g.y}), class: 'ln'}, links);
+  for (const k of g.keys) L[gk + '-' + k] = el('path', {d: curve({x: g.x + 92, y: g.y}, {x: N[k].x - 8, y: N[k].y}), class: 'ln'}, links);
+  const box = el('g', {class: 'grp', id: 'g-' + gk}, groups);
+  el('rect', {x: g.x - 92, y: g.y - 34, width: 184, height: 68, rx: 12}, box);
+  el('rect', {x: g.x - 92, y: g.y - 12, width: 3, height: 24, rx: 1.5, class: 'tick'}, box);
+  const n = el('text', {x: g.x - 72, y: g.y + 2, class: 'grp-n mono'}, box); n.textContent = g.keys.length;
+  const t = el('text', {x: g.x - 72, y: g.y + 20, class: 'grp-t'}, box); t.textContent = g.name;
+  const st = el('text', {x: g.x + 78, y: g.y - 14, class: 'grp-s mono', 'text-anchor': 'end', id: 'gs-' + gk}, box); st.textContent = '';
+}
+const planned = new Set(PLAN.steps.map(s => s.key));
+for (const k of allKeys) {
+  const p = N[k], g = el('g', {class: 'node ' + (planned.has(k) ? 'planned' : 'idle'), id: 'n-' + k}, nodes);
+  el('circle', {cx: p.x, cy: p.y, r: 14, class: 'pulse'}, g);
+  el('circle', {cx: p.x, cy: p.y, r: 6, class: 'pt'}, g);
+  const t = el('text', {x: p.x + 16, y: p.y - 3, class: 'nd-t'}, g); t.textContent = NAMES[k];
+  const s = el('text', {x: p.x + 16, y: p.y + 13, class: 'nd-s mono', id: 'ns-' + k}, g); s.textContent = planned.has(k) ? 'queued' : 'skipped';
+}
+
+/* sparks travelling along a path */
+const sparks = $('sparks');
+function flow(path, ms, color) {
+  return new Promise(res => {
+    const len = path.getTotalLength(), dots = [0, .12, .24].map(o => ({o, c: el('circle', {r: 3.2, fill: color, class: 'spark'}, sparks)}));
+    const t0 = performance.now();
+    (function tick(now) {
+      const t = (now - t0) / ms;
+      dots.forEach(d => { const u = Math.min(1, Math.max(0, t - d.o)); const pt = path.getPointAtLength(u * len); d.c.setAttribute('cx', pt.x); d.c.setAttribute('cy', pt.y); d.c.setAttribute('opacity', u >= 1 ? 0 : 1); });
+      if (t < 1.25) requestAnimationFrame(tick); else { dots.forEach(d => d.c.remove()); res(); }
+    })(t0);
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function post(url) {
+  const r = await fetch(url, {method: 'POST', headers: {'X-CSRFToken': CSRF, 'Accept': 'application/json'}});
+  if (!r.ok) throw new Error(r.status); return r.json();
+}
+function setNode(k, st, msg) {
+  const n = $('n-' + k); n.setAttribute('class', 'node ' + st);
+  $('ns-' + k).textContent = msg.length > 34 ? msg.slice(0, 33) + '…' : msg;
+}
+function feedRes(k, st, msg, flags) {
+  const li = document.querySelector(`#feed li[data-key="${k}"]`); if (!li) return;
+  li.className = st; li.querySelector('.res').textContent = msg + (flags.length ? ' · Needs a person: ' + flags.join('; ') : '');
+}
+
+let busy = false;
+async function runAll() {
+  if (busy) return; busy = true;
+  const stage = $('stage'); stage.classList.add('running');
+  document.querySelectorAll('.node').forEach(n => n.classList.remove('done', 'flag', 'blocked'));
+  $('status').textContent = 'Reading the hospital…'; $('orbSub').textContent = 'Planning';
+  let plan;
+  try { plan = await post(URL_PLAN); } catch (e) { $('status').textContent = 'Could not start, try again'; busy = false; stage.classList.remove('running'); return; }
+  for (const k in plan.snapshot) { const b = document.querySelector(`[data-k="${k}"]`); if (b) b.textContent = plan.snapshot[k]; }
+  allKeys.forEach(k => setNode(k, plan.steps.some(s => s.key === k) ? 'planned' : 'idle', plan.steps.some(s => s.key === k) ? 'queued' : 'skipped'));
+  const counts = {done: 0, flag: 0, blocked: 0};
+  for (let i = 0; i < plan.steps.length; i++) {
+    const k = plan.steps[i].key, gk = GROUPS.find(g => g[2].includes(k))[0];
+    $('orbSub').textContent = 'Running ' + NAMES[k]; $('orbCount').textContent = `${i + 1} / ${plan.steps.length}`;
+    $('status').textContent = `${NAMES[k]}: ${plan.steps[i].why}`;
+    $('g-' + gk).classList.add('on'); L['o-' + gk].classList.add('on'); L[gk + '-' + k].classList.add('on');
+    setNode(k, 'running', 'working…');
+    await flow(L['o-' + gk], 520, '#bef264');
+    const req = post(URL_STEP.replace('KEY', k));
+    await flow(L[gk + '-' + k], 620, '#bef264');
+    let r; try { r = await req; } catch (e) { r = {status: 'blocked', msg: 'Did not finish', flags: []}; }
+    counts[r.status] = (counts[r.status] || 0) + 1;
+    setNode(k, r.status, r.status === 'flag' ? 'needs a person' : r.msg);
+    feedRes(k, r.status, r.msg, r.flags);
+    L['o-' + gk].classList.remove('on'); L[gk + '-' + k].classList.remove('on'); L[gk + '-' + k].classList.add(r.status);
+    $('g-' + gk).classList.remove('on');
+    await sleep(160);
+  }
+  $('orbSub').textContent = 'Checking for conflicts';
+  const fin = await post(URL_DONE).catch(() => ({conflicts: [], open_exc: '?'}));
+  $('conf').innerHTML = '';
+  if (fin.conflicts.length) fin.conflicts.forEach(c => { const d = document.createElement('div'); d.className = 'ch-conf'; d.textContent = c; $('conf').appendChild(d); });
+  else $('conf').textContent = 'None found. Agents did not clash.';
+  const b = document.querySelector('[data-k="open_exc"]'); if (b) b.textContent = fin.open_exc;
+  $('status').textContent = `Done · ${counts.done} finished, ${counts.flag} need a person${counts.blocked ? ', ' + counts.blocked + ' blocked' : ''}`;
+  $('orbSub').textContent = 'Press to run again'; stage.classList.remove('running'); busy = false;
+  setTimeout(() => document.querySelectorAll('.ln.done,.ln.flag,.ln.blocked').forEach(p => p.classList.remove('done', 'flag', 'blocked')), 6000);
+}
+$('orb').addEventListener('click', runAll);
+$('orb').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); runAll(); } });
+if (location.hash === '#run') runAll();
+</script>
+{% endblock %}

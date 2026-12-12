@@ -110,6 +110,7 @@ PERMISSIONS = {
     "ambulance": {"ambulances", "amb_requests", "exceptions", "audit_log"},
     "followup": {"rx_events", "fu_visits", "rx", "messages", "exceptions", "audit_log"},
     "party": {"agreement_sigs", "agreements", "audit_log"},              # the other side of an agreement, signing from their link
+    "chief": {"exceptions", "audit_log"},                                  # runs other agents; writes only its log and conflicts
     "payroll": {"pay_runs", "pay_lines", "exceptions", "audit_log"},     # drafts only: a person approves and records payment
     "agreements": {"agreements", "exceptions", "audit_log"},             # can flag and mark expired; can never sign or edit a text
     "surge": {"surge_alerts", "surge_replies", "doctor_links", "daily_load", "weather_days", "settings", "exceptions", "audit_log"},
