@@ -1,236 +1,243 @@
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
 {% block content %}
-<div class="page-head ov-head">
-  <div>
-    <p class="ov-hello">{{ greet }}, {{ session.user.name if session.user else 'there' }}</p>
-    <h1>Hospital operations today</h1>
-    <p class="sub">The agents run visits, beds, supplies and messages. Below is what still needs a person, most urgent first.</p>
-  </div>
-  <div class="row-actions ov-actions">
-    <a class="btn" href="{{ url_for('schedule') }}">{{ ui.icon('calendar') }}New appointment</a>
-  </div>
-</div>
+{% set appts_all = board_cols[0][2] + board_cols[1][2] + board_cols[2][2] %}
+<div class="o2">
 
-{# 1. Stat cards, each opens its page #}
-<div class="stats ov-stats">
-  <a class="card stat lead" href="{{ url_for('schedule') }}">
-    <div class="label">Outpatient visits today</div>
-    <span class="ic">{{ ui.icon('calendar') }}</span>
-    <div class="figure num">{{ stats.visits_today }}</div>
-    <div class="note"><span class="{{ 'pos' if stats.visits_delta >= 0 else 'neg' }}">{{ '%+d'|format(stats.visits_delta) }}</span> vs yesterday</div>
-  </a>
-  <a class="card stat" href="{{ url_for('beds') }}">
-    <div class="label">Beds occupied</div>
-    <span class="ic">{{ ui.icon('bed') }}</span>
-    <div class="figure num">{{ stats.occupied }}<small> of {{ stats.total_beds }}</small></div>
-    <div class="note">{{ stats.occupancy }}% full, {{ stats.free }} free</div>
-  </a>
-  <a class="card stat" href="{{ url_for('beds', f='due') }}">
-    <div class="label">Due out today</div>
-    <span class="ic">{{ ui.icon('logout') }}</span>
-    <div class="figure num">{{ stats.discharges_today }}</div>
-    <div class="note">{{ stats.waiting }} waiting for a bed</div>
-  </a>
-  <a class="card stat" href="{{ url_for('supplies', f='need') }}">
-    <div class="label">Supplies to reorder</div>
-    <span class="ic">{{ ui.icon('package') }}</span>
-    <div class="figure num">{{ stats.low_stock }}</div>
-    <div class="note">{{ stats.pending_po }} {{ 'order' if stats.pending_po == 1 else 'orders' }} need sign-off</div>
-  </a>
-</div>
+  {# row 1: hero and the four numbers #}
+  <section class="o2-hero o2-in">
+    <div class="o2-hero-txt">
+      <p class="o2-hello">{{ greet }}, {{ session.user.name if session.user else 'there' }}</p>
+      <h1>Hospital operations today</h1>
+      <p class="o2-sub">{{ stats.visits_today }} visits, {{ stats.occupied }} of {{ stats.total_beds }} beds in use, {{ open_exc }} {{ 'decision' if open_exc == 1 else 'decisions' }} waiting for a person.</p>
+      <div class="o2-hero-act">
+        <a class="o2-btn dark" href="{{ url_for('chief_page') }}#run">{{ ui.icon('play') }}Run all agents</a>
+        <a class="o2-btn ghost" href="{{ url_for('schedule') }}">{{ ui.icon('calendar') }}New appointment</a>
+      </div>
+    </div>
+    <svg class="o2-ecg" viewBox="0 0 420 220" aria-hidden="true">
+      <g class="o2-cross"><rect x="292" y="40" width="36" height="104" rx="9"/><rect x="258" y="74" width="104" height="36" rx="9"/></g>
+      <circle class="o2-ring a" cx="310" cy="92" r="70"/><circle class="o2-ring b" cx="310" cy="92" r="70"/>
+      <path class="o2-beat base" d="M0 170 H120 L138 170 L150 130 L164 205 L178 112 L192 186 L204 170 H300 L314 170 L324 150 L334 184 L344 170 H420"/>
+      <path class="o2-beat live" d="M0 170 H120 L138 170 L150 130 L164 205 L178 112 L192 186 L204 170 H300 L314 170 L324 150 L334 184 L344 170 H420"/>
+    </svg>
+  </section>
 
-<div class="dash">
-  <div class="stack">
-    {# 2. Do next: every page's urgent work in one list #}
-    <section class="card">
-      <div class="card-head flat"><h2>Do next</h2><span class="mono muted">{{ todo|length }} {{ 'item' if todo|length == 1 else 'items' }}</span></div>
-      {% if todo %}
-      <ul class="todo">
-        {% for t in todo %}
-        <li class="lv{{ t.level }}">
-          <a href="{{ t.link }}" class="todo-row">
-            <span class="todo-ic">{{ ui.icon(t.icon) }}</span>
-            <span class="todo-txt"><span class="todo-t">{{ t.title }}</span><span class="muted todo-s">{{ t.sub }}</span></span>
-            <span class="btn small {{ 'go' if t.level == 0 }}">{{ t.label }}</span>
-          </a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <div class="empty">{{ ui.icon('check') }} Nothing urgent right now</div>
-      {% endif %}
-    </section>
-
-    {# 3. Appointment board: columns on desktop, tabs on phones #}
-    <section class="card">
-      <div class="card-head flat">
-        <h2>Today's appointment board</h2>
-        <a class="mono muted" href="{{ url_for('schedule') }}">Full schedule</a>
-      </div>
-      <div class="kb-tabs" role="tablist">
-        {% for title, key, items in board_cols %}<button type="button" role="tab" data-col="{{ key }}" class="{{ 'on' if loop.index == 2 }}">{{ title }} <span class="mono">{{ items|length }}</span></button>{% endfor %}
-      </div>
-      <div class="kanban kb2">
-        {% for title, key, items in board_cols %}
-        <div class="col {{ 'on' if loop.index == 2 }}" data-col="{{ key }}">
-          <div class="col-head">{{ ui.icon({'booked':'calendar','checked':'circlecheck','seen':'stetho'}[key]) }}{{ title }}<span class="n">{{ items|length }}</span></div>
-          {% for a in items[:5] %}
-          <div class="tick2">
-            <a class="tk-body" href="{{ url_for('patient_by_mrn', mrn=a.mrn) }}">
-              <span class="nm">{{ a.pname }}</span>
-              <span class="meta"><span class="mono">{{ a.start|dt('%H:%M') }}</span> · {{ a.clinic }}</span>
-            </a>
-            {% if key == 'booked' %}
-            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
-            {% elif key == 'checked' %}
-            <form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form>
-            {% else %}<span class="mono muted tk-room">{{ a.room }}</span>{% endif %}
-          </div>
-          {% else %}<div class="empty" style="padding:20px 8px">None yet</div>{% endfor %}
-          {% if items|length > 5 %}<a class="more" href="{{ url_for('schedule', f={'booked':'come','checked':'waiting','seen':'seen'}[key]) }}">View all {{ items|length }}</a>{% endif %}
-        </div>
-        {% endfor %}
-      </div>
-    </section>
-
-    {# 4. Wards at a glance #}
-    <section class="card">
-      <div class="card-head flat">
-        <h2>Wards</h2>
-        <div class="legend">
-          <span><i class="l-occ"></i>Occupied</span><span><i class="l-due"></i>Due out</span><span><i class="l-free"></i>Free</span><span><i class="l-clean"></i>Cleaning</span>
-        </div>
-      </div>
-      <ul class="wards-s">
-        {% for w in board %}
-        <li><a href="{{ url_for('beds') }}#ward-{{ w.ward.code }}" class="ws-row">
-          <span class="ws-name"><span class="code">{{ w.ward.code }}</span>{{ w.ward.name }}</span>
-          <span class="ws-dots" aria-hidden="true">{% for b in w.beds %}<i class="{{ 'due' if b.due else b.status }}"></i>{% endfor %}</span>
-          <span class="ws-n mono"><b>{{ w.occupied }}</b>/{{ w.beds|length }}<span class="muted"> · {{ w.free }} free{% if w.due %} · {{ w.due }} due{% endif %}</span></span>
-        </a></li>
-        {% endfor %}
-      </ul>
-    </section>
-
-    {# 5. Clinic availability: one card per doctor #}
-    <section class="card">
-      <div class="card-head flat"><h2>Clinic availability</h2>
-        <div class="cl-key muted"><span><i class="s"></i>Seen</span><span><i class="w"></i>Waiting</span><span><i class="b"></i>To come</span><span><i></i>Open</span></div>
-      </div>
-      <div class="docs">
-        {% for c in clinics %}
-        <div class="doc-card {{ 'busy' if c.waiting >= 3 }}">
-          <a class="dc-main" href="{{ url_for('schedule', doc=c.p.id) }}">
-            <span class="dc-top">
-              <span class="av">{{ c.p.name|initials }}</span>
-              <span class="dc-who"><span class="nm">{{ c.p.name }}</span><span class="meta">{{ c.p.clinic }} · {{ c.p.room }}</span></span>
-            </span>
-            <span class="dc-nums">
-              <span><b class="mono {{ 'warn-t' if c.waiting }}">{{ c.waiting }}</b>waiting</span>
-              <span><b class="mono">{{ c.seen }}</b>seen</span>
-              <span><b class="mono">{{ c.booked }}</b>to come</span>
-              <span><b class="mono accent-text">{{ c.left }}</b>open</span>
-            </span>
-            <span class="cl-bar" title="{{ c.seen }} seen, {{ c.waiting }} waiting, {{ c.booked }} to come, {{ c.left }} open">
-              <i class="s" style="width:{{ c.bar[0] }}%"></i><i class="w" style="width:{{ c.bar[1] }}%"></i><i class="b" style="width:{{ c.bar[2] }}%"></i>
-            </span>
-          </a>
-          <div class="dc-foot">
-            <span class="mono muted">{% if c.line and c.line.in_line %}~{{ c.line.pace }} min each{% if c.line.late_by >= 15 %} · <span class="warn-t">{{ c.line.late_by }} min late</span>{% endif %}{% else %}{{ ('Next ' ~ (c.next|dt('%a %H:%M'))) if c.next else 'No open slots' }}{% endif %}</span>
-            {% if c.next %}<a class="btn small" href="{{ url_for('schedule', date=c.next[:10], doc=c.p.id, slot=c.next_slot) }}">Book</a>{% endif %}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </section>
-
-    {# 6. Weekly visits: chart plus the numbers that matter #}
-    <section class="card">
-      <div class="card-head flat"><h2>Outpatient visits, last 7 days</h2><a class="mono muted" href="{{ url_for('schedule') }}">Schedule</a></div>
-      <div class="wk">
-        <div class="chart wk-chart">
-          <div class="bars">
-            {% for g in range(0, scale + 1, scale // 4 if scale >= 20 else 5) %}
-              <div class="grid" style="bottom:{{ g / scale * 100 }}%"></div>
-              <div class="yl" style="bottom:{{ g / scale * 100 }}%">{{ g }}</div>
-            {% endfor %}
-            <span></span>
-            {% for w in week %}
-            <div class="bar {{ 'now' if loop.last }}"><span class="v" style="bottom:calc({{ w.h }}% + 6px)">{{ w.n }}</span><b style="height:{{ w.h }}%"></b></div>
-            {% endfor %}
-          </div>
-          <div class="xl"><span></span>{% for w in week %}<span class="{{ 'now' if loop.last }}">{{ 'Today' if loop.last else w.day.strftime('%a') }}</span>{% endfor %}</div>
-        </div>
-        <dl class="wk-stats">
-          <div><dt>This week</dt><dd class="mono">{{ week_stats.total }}</dd>
-            {% if week_stats.change is not none %}<span class="{{ 'pos' if week_stats.change >= 0 else 'neg' }} mono">{{ '%+d'|format(week_stats.change) }}%</span><span class="muted"> vs last week</span>{% endif %}</div>
-          <div><dt>Average a day</dt><dd class="mono">{{ week_stats.avg }}</dd></div>
-          <div><dt>Busiest day</dt><dd class="mono">{{ week_stats.busiest.n }}</dd><span class="muted">{{ 'Today' if week_stats.busiest.day == week[-1].day else week_stats.busiest.day.strftime('%A') }}</span></div>
-        </dl>
-      </div>
-    </section>
+  <div class="o2-stats">
+    <a class="o2-stat o2-in" href="{{ url_for('schedule') }}">
+      <span class="o2-ic">{{ ui.icon('calendar') }}</span>
+      <b class="o2-num" data-count="{{ stats.visits_today }}">{{ stats.visits_today }}</b>
+      <span class="o2-l">Outpatient visits today</span>
+      <span class="o2-d {{ 'pos' if stats.visits_delta >= 0 else 'neg' }}">{{ '%+d'|format(stats.visits_delta) }} vs yesterday</span>
+    </a>
+    <a class="o2-stat o2-in" href="{{ url_for('beds') }}">
+      <span class="o2-ic">{{ ui.icon('bed') }}</span>
+      <b class="o2-num"><span data-count="{{ stats.occupied }}">{{ stats.occupied }}</span><small>/{{ stats.total_beds }}</small></b>
+      <span class="o2-l">Beds occupied</span>
+      <span class="o2-d">{{ stats.occupancy }}% full, {{ stats.free }} free</span>
+    </a>
+    <a class="o2-stat o2-in" href="{{ url_for('beds', f='due') }}">
+      <span class="o2-ic">{{ ui.icon('logout') }}</span>
+      <b class="o2-num" data-count="{{ stats.discharges_today }}">{{ stats.discharges_today }}</b>
+      <span class="o2-l">Due out today</span>
+      <span class="o2-d">{{ stats.waiting }} waiting for a bed</span>
+    </a>
+    <a class="o2-stat o2-in" href="{{ url_for('supplies', f='need') }}">
+      <span class="o2-ic">{{ ui.icon('package') }}</span>
+      <b class="o2-num" data-count="{{ stats.low_stock }}">{{ stats.low_stock }}</b>
+      <span class="o2-l">Supplies to reorder</span>
+      <span class="o2-d {{ 'warn-t' if stats.pending_po }}">{{ stats.pending_po }} {{ 'order' if stats.pending_po == 1 else 'orders' }} need sign-off</span>
+    </a>
   </div>
 
-  {# 7. Right rail #}
-  <aside class="rail">
-    <section class="card">
-      <div class="card-head flat">
-        <h2>Needs a person</h2>
-        <a href="{{ url_for('exceptions') }}" class="mono muted">{{ open_exc }} open</a>
-      </div>
-      {% if exceptions %}
-      <ul class="queue">
-        {% for e in exceptions %}
-        <li>
-          <a class="q-link" href="{{ url_for('exceptions') }}">
-            <div class="q-top"><span>{{ ui.agent_name(e.agent) }}</span><span class="mono">{{ e.created_at|ago }}</span></div>
-            <div class="q-sum">{{ e.summary }}</div>
-          </a>
-        </li>
+  {# row 2: bed ring and the visit trend #}
+  <section class="o2-card o2-ringcard o2-in">
+    <div class="o2-h"><h2>Bed occupancy</h2><a class="mono muted" href="{{ url_for('beds') }}">Beds</a></div>
+    {% set tb = stats.total_beds or 1 %}
+    {% set other = stats.total_beds - stats.occupied - stats.free - stats.cleaning %}
+    <div class="o2-ringwrap">
+      <svg viewBox="0 0 200 200" class="o2-rings">
+        {% for r, v, cls in [(86, stats.occupied, 'occ'), (68, stats.free, 'free'), (50, stats.cleaning + other, 'clean')] %}
+        <circle cx="100" cy="100" r="{{ r }}" class="trk"/>
+        <circle cx="100" cy="100" r="{{ r }}" class="val {{ cls }}" pathLength="100" stroke-dasharray="{{ (v / tb * 100)|round(1) }} 100" style="--p:{{ (v / tb * 100)|round(1) }}"/>
         {% endfor %}
-      </ul>
-      <div style="padding:0 20px 16px"><a class="btn small" style="width:100%" href="{{ url_for('exceptions') }}">Review all {{ ui.icon('arrow') }}</a></div>
-      {% else %}<div class="empty">Nothing waiting for sign-off</div>{% endif %}
-    </section>
+      </svg>
+      <div class="o2-ringc"><b data-count="{{ stats.occupancy }}">{{ stats.occupancy }}</b><span>% full</span><small>{{ stats.free }} beds free</small></div>
+    </div>
+    <div class="o2-key"><span><i class="occ"></i>Occupied {{ stats.occupied }}</span><span><i class="free"></i>Free {{ stats.free }}</span><span><i class="clean"></i>Cleaning {{ stats.cleaning + other }}</span></div>
+  </section>
 
-    <section class="card">
-      <div class="card-head flat"><h2>Ask by voice</h2></div>
-      <div class="card-body ov-voice">
-        <p class="muted">Hold the mic in the corner and ask in Bangla or English</p>
-        <div class="vp-try">
-          <button type="button" data-ask-ov="C ward e koyta bed khali?">C ward e koyta bed khali?</button>
-          <button type="button" data-ask-ov="Gloves koydin cholbe?">Gloves koydin cholbe?</button>
-          <button type="button" data-ask-ov="Waiting room e koyjon ache?">Waiting room e koyjon ache?</button>
-        </div>
+  <section class="o2-card o2-trend o2-in">
+    <div class="o2-h">
+      <div><h2>Outpatient visits, last 7 days</h2>
+        <div class="o2-trend-s"><b class="mono">{{ week_stats.total }}</b> this week
+          {% if week_stats.change is not none %}<span class="{{ 'pos' if week_stats.change >= 0 else 'neg' }} mono">{{ '%+d'|format(week_stats.change) }}%</span> vs last week{% endif %}
+          · <b class="mono">{{ week_stats.avg }}</b> a day · busiest {{ 'today' if week_stats.busiest.day == week[-1].day else week_stats.busiest.day.strftime('%A') }}</div></div>
+      <a class="mono muted" href="{{ url_for('schedule') }}">Schedule</a>
+    </div>
+    <div class="o2-chart" id="vchart">
+      <svg viewBox="0 0 640 220" id="vsvg">
+        <defs><linearGradient id="vfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#bef264" stop-opacity=".28"/><stop offset="1" stop-color="#bef264" stop-opacity="0"/></linearGradient></defs>
+        <g id="vgrid"></g><path id="varea" fill="url(#vfill)"/><path id="vline" class="o2-line"/><g id="vdots"></g>
+      </svg>
+      <div class="o2-tip" id="vtip" hidden></div>
+      <div class="o2-xl">{% for w in week %}<span class="{{ 'now' if loop.last }}">{{ 'Today' if loop.last else w.day.strftime('%a') }}</span>{% endfor %}</div>
+    </div>
+  </section>
+
+  {# row 3: doctors, wards, needs a person #}
+  <section class="o2-card o2-docs o2-in">
+    <div class="o2-h"><h2>Clinic availability</h2><a class="mono muted" href="{{ url_for('schedule') }}">View all</a></div>
+    <ul class="o2-list">
+      {% for c in clinics[:6] %}
+      <li><a href="{{ url_for('schedule', doc=c.p.id) }}">
+        <span class="o2-av">{{ c.p.name|initials }}{% if c.waiting %}<i class="live"></i>{% endif %}</span>
+        <span class="o2-who"><b>{{ c.p.name }}</b><small>{{ c.p.clinic }} · {{ c.p.room }}</small></span>
+        <span class="o2-dn"><b class="mono {{ 'warn-t' if c.waiting >= 3 }}">{{ c.waiting }}</b><small>waiting</small></span>
+        <span class="o2-dn"><b class="mono accent-text">{{ c.left }}</b><small>open</small></span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="o2-card o2-wards o2-in">
+    <div class="o2-h"><h2>Wards</h2><a class="mono muted" href="{{ url_for('beds') }}">Bed board</a></div>
+    <div class="o2-bars">
+      {% for w in board %}{% set n = w.beds|length or 1 %}
+      <a class="o2-bar" href="{{ url_for('beds') }}#ward-{{ w.ward.code }}" title="{{ w.ward.name }}: {{ w.occupied }} of {{ w.beds|length }} occupied, {{ w.free }} free">
+        <span class="o2-bv mono">{{ w.occupied }}/{{ w.beds|length }}</span>
+        <span class="o2-col"><i class="fill" style="--h:{{ (w.occupied / n * 100)|round }}%"></i>{% if w.due %}<i class="due" style="--h:{{ (w.due / n * 100)|round }}%"></i>{% endif %}</span>
+        <span class="o2-bl">{{ w.ward.code }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="o2-key"><span><i class="occ"></i>Occupied</span><span><i class="due"></i>Due out today</span></div>
+  </section>
+
+  <section class="o2-card o2-need o2-in">
+    <div class="o2-h"><h2>Needs a person</h2><a class="mono muted" href="{{ url_for('exceptions') }}">{{ open_exc }} open</a></div>
+    {% if exceptions %}
+    <ul class="o2-q">
+      {% for e in exceptions %}
+      <li><a href="{{ url_for('exceptions') }}"><span class="o2-qa">{{ ui.agent_name(e.agent) }} · {{ e.created_at|ago }}</span><span>{{ e.summary }}</span></a></li>
+      {% endfor %}
+    </ul>
+    <a class="btn small" style="width:100%" href="{{ url_for('exceptions') }}">Review all {{ ui.icon('arrow') }}</a>
+    {% else %}<div class="empty">Nothing waiting for sign-off</div>{% endif %}
+  </section>
+
+  {# row 4: do next and today's patients #}
+  <section class="o2-card o2-todo o2-in">
+    <div class="o2-h"><h2>Do next</h2><span class="mono muted">{{ todo|length }} {{ 'item' if todo|length == 1 else 'items' }}</span></div>
+    {% if todo %}
+    <ul class="todo">
+      {% for t in todo %}
+      <li class="lv{{ t.level }}"><a href="{{ t.link }}" class="todo-row">
+        <span class="todo-ic">{{ ui.icon(t.icon) }}</span>
+        <span class="todo-txt"><span class="todo-t">{{ t.title }}</span><span class="muted todo-s">{{ t.sub }}</span></span>
+        <span class="btn small {{ 'go' if t.level == 0 }}">{{ t.label }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<div class="empty">{{ ui.icon('check') }} Nothing urgent right now</div>{% endif %}
+  </section>
+
+  <section class="o2-card o2-pts o2-in">
+    <div class="o2-h">
+      <h2>Today's patients</h2>
+      <div class="o2-tabs" role="tablist">
+        <button type="button" class="on" data-f="all">All <span class="mono">{{ appts_all|length }}</span></button>
+        {% for title, key, items in board_cols %}<button type="button" data-f="{{ key }}">{{ title }} <span class="mono">{{ items|length }}</span></button>{% endfor %}
       </div>
-    </section>
+    </div>
+    <div class="o2-tw">
+      <table class="o2-t">
+        <thead><tr><th>Patient</th><th>Time</th><th>Clinic</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+        {% for title, key, items in board_cols %}{% for a in items %}
+        <tr data-s="{{ key }}" {{ 'class=extra' if loop.index > 6 }}>
+          <td><a class="o2-pt" href="{{ url_for('patient_by_mrn', mrn=a.mrn) }}"><span class="o2-av sm">{{ a.pname|initials }}</span><span><b>{{ a.pname }}</b><small class="mono">{{ a.mrn }}</small></span></a></td>
+          <td class="mono">{{ a.start|dt('%H:%M') }}</td>
+          <td><span>{{ a.clinic }}</span><small class="muted o2-room">{{ a.prov }}</small></td>
+          <td><span class="o2-pill {{ key }}">{{ title }}</span></td>
+          <td class="o2-act">
+            {% if key == 'booked' %}<form method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
+            {% elif key == 'checked' %}<form method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form>
+            {% else %}<span class="mono muted">{{ a.room }}</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}{% endfor %}
+        </tbody>
+      </table>
+      {% if not appts_all %}<div class="empty">No visits today yet</div>{% endif %}
+    </div>
+    <div class="o2-foot"><button type="button" class="btn small quiet" id="ptMore">Show all</button><a class="mono muted" href="{{ url_for('schedule') }}">Full schedule</a></div>
+  </section>
 
-    <section class="card">
-      <div class="card-head flat"><h2>Agent activity</h2><a href="{{ url_for('audit') }}" class="mono muted">Full log</a></div>
-      <ul class="timeline">
-        {% for r in activity %}
-        <li>{{ r.detail or r.action }}<span class="t">{{ ui.agent_name(r.actor) }} · {{ r.ts|dt('%H:%M') }}</span></li>
-        {% endfor %}
-      </ul>
-    </section>
-  </aside>
+  {# row 5: activity and voice #}
+  <section class="o2-card o2-act-card o2-in">
+    <div class="o2-h"><h2><span class="o2-live"></span>Agent activity</h2><a href="{{ url_for('audit') }}" class="mono muted">Full log</a></div>
+    <ul class="timeline">
+      {% for r in activity %}<li>{{ r.detail or r.action }}<span class="t">{{ ui.agent_name(r.actor) }} · {{ r.ts|dt('%H:%M') }}</span></li>{% endfor %}
+    </ul>
+  </section>
+
+  <section class="o2-card o2-voice o2-in">
+    <div class="o2-h"><h2>Ask by voice</h2></div>
+    <div class="o2-wave" aria-hidden="true">{% for i in range(18) %}<i style="--i:{{ i }}"></i>{% endfor %}</div>
+    <p class="muted" style="margin:0 0 10px">Hold the mic in the corner and ask in Bangla or English</p>
+    <div class="vp-try">
+      <button type="button" data-ask-ov="C ward e koyta bed khali?">C ward e koyta bed khali?</button>
+      <button type="button" data-ask-ov="Gloves koydin cholbe?">Gloves koydin cholbe?</button>
+      <button type="button" data-ask-ov="Waiting room e koyjon ache?">Waiting room e koyjon ache?</button>
+    </div>
+  </section>
 </div>
 
 <script>
 {
-  // phone tabs for the appointment board
-  document.querySelectorAll('.kb-tabs button').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('.kb-tabs button').forEach(x => x.classList.toggle('on', x === b));
-    document.querySelectorAll('.kb2 .col').forEach(c => c.classList.toggle('on', c.dataset.col === b.dataset.col));
-  }));
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // count up the numbers
+  document.querySelectorAll('[data-count]').forEach(el => {
+    const end = +el.dataset.count; if (reduce || !end) return;
+    const t0 = performance.now(), dur = 900;
+    (function f(now) { const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(end * e); if (p < 1) requestAnimationFrame(f); })(t0);
+  });
+  // visits line chart, smooth curve that draws itself
+  const W = {{ week|map(attribute='n')|list|tojson }}, D = {{ week|map(attribute='day')|map('string')|list|tojson }};
+  const svg = document.getElementById('vsvg'), NS = 'http://www.w3.org/2000/svg', w = 640, h = 220, pad = 18;
+  const top = Math.max(10, Math.ceil(Math.max(...W) / 10) * 10);
+  const pts = W.map((n, i) => [pad + i * (w - pad * 2) / (W.length - 1), h - 14 - n / top * (h - 40)]);
+  const g = document.getElementById('vgrid');
+  for (let k = 0; k <= 4; k++) { const y = h - 14 - k / 4 * (h - 40); const l = document.createElementNS(NS, 'line'); l.setAttribute('x1', 0); l.setAttribute('x2', w); l.setAttribute('y1', y); l.setAttribute('y2', y); g.appendChild(l);
+    const t = document.createElementNS(NS, 'text'); t.setAttribute('x', 2); t.setAttribute('y', y - 4); t.textContent = Math.round(top * k / 4); g.appendChild(t); }
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++) { const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+    d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`; }
+  const line = document.getElementById('vline'); line.setAttribute('d', d);
+  document.getElementById('varea').setAttribute('d', d + ` L${pts.at(-1)[0]},${h} L${pts[0][0]},${h} Z`);
+  const len = line.getTotalLength(); line.style.strokeDasharray = len; line.style.strokeDashoffset = reduce ? 0 : len;
+  requestAnimationFrame(() => { line.style.transition = 'stroke-dashoffset 1.4s cubic-bezier(.22,1,.36,1)'; line.style.strokeDashoffset = 0; });
+  const dots = document.getElementById('vdots'), tip = document.getElementById('vtip'), box = document.getElementById('vchart');
+  pts.forEach((p, i) => {
+    const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', p[0]); c.setAttribute('cy', p[1]); c.setAttribute('r', i === pts.length - 1 ? 6 : 4);
+    c.setAttribute('class', 'o2-dot' + (i === pts.length - 1 ? ' now' : '')); c.style.animationDelay = (0.25 + i * 0.15) + 's'; dots.appendChild(c);
+    const hit = document.createElementNS(NS, 'rect'); hit.setAttribute('x', p[0] - 40); hit.setAttribute('y', 0); hit.setAttribute('width', 80); hit.setAttribute('height', h); hit.setAttribute('fill', 'transparent'); dots.appendChild(hit);
+    hit.addEventListener('mouseenter', () => { const day = new Date(D[i] + 'T00:00'); tip.innerHTML = ''; const b = document.createElement('b'); b.textContent = W[i]; const s = document.createElement('span'); s.textContent = i === W.length - 1 ? 'visits today' : 'visits ' + day.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'}); tip.append(b, s);
+      tip.hidden = false; tip.style.left = (p[0] / w * 100) + '%'; tip.style.top = (p[1] / h * 100) + '%'; });
+    hit.addEventListener('mouseleave', () => tip.hidden = true);
+  });
+  // patient table filter
+  const rows = [...document.querySelectorAll('.o2-t tbody tr')]; let all = false, f = 'all';
+  function show() { let n = 0; rows.forEach(r => { const ok = f === 'all' || r.dataset.s === f; if (ok) n++; r.hidden = !ok || (!all && n > 7); }); }
+  document.querySelectorAll('.o2-tabs button').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('.o2-tabs button').forEach(x => x.classList.toggle('on', x === b)); f = b.dataset.f; show(); }));
+  document.getElementById('ptMore').addEventListener('click', e => { all = !all; e.target.textContent = all ? 'Show fewer' : 'Show all'; show(); });
+  show();
   // example voice questions open the assistant and ask
   document.querySelectorAll('[data-ask-ov]').forEach(b => b.addEventListener('click', () => {
-    const panel = document.getElementById('vpanel'), fab = document.getElementById('vfab');
-    if (!panel) return;
+    const panel = document.getElementById('vpanel'), fab = document.getElementById('vfab'); if (!panel) return;
     panel.hidden = false; fab.classList.add('on');
-    const input = document.getElementById('vtext'); input.value = b.dataset.askOv;
-    document.getElementById('vtype').requestSubmit();
+    const input = document.getElementById('vtext'); input.value = b.dataset.askOv; document.getElementById('vtype').requestSubmit();
   }));
 }
 </script>
