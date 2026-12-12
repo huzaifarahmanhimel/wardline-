@@ -548,6 +548,16 @@ def p_surge(con, a, r, B, H):
     return say(r, B, surge.summary(con, True), surge.summary(con, False))
 
 
+def p_followups(con, a, r, B, H):
+    import followup
+    s = followup.summary(con)
+    r["link"] = H["url_for"]("followups")
+    return say(r, B, f"{bn(s['active'])}টা ওষুধের কোর্স চলছে, {bn(s['ending'])}টা দুই দিনের মধ্যে শেষ। ফলো-আপ ভিজিট বাকি {bn(s['visits_open'])}টা, দেরি {bn(s['visits_late'])}টা। "
+                     f"বকেয়া বিল {bn(s['dues'])}টা, মোট {bn(s['dues_total'])} টাকা, দেরি {bn(s['dues_late'])}টা।",
+               f"{s['active']} medicine courses running, {s['ending']} end within 2 days. {s['visits_open']} follow-up visits waiting, {s['visits_late']} overdue. "
+               f"{s['dues']} bills to collect, {s['dues_total']:,} taka in total, {s['dues_late']} late.")
+
+
 def p_ambulance(con, a, r, B, H):
     import ambulance
     st = ambulance.stats(con)
@@ -560,6 +570,7 @@ def p_ambulance(con, a, r, B, H):
 
 
 PROPOSE = {
+    "followups": p_followups,
     "ambulance": p_ambulance,
     "surge": p_surge,
     "impact": p_impact,

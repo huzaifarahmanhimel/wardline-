@@ -261,3 +261,17 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
   .amb-calls, .amb-call { width: 100%; }
 }
 @media (max-width: 420px) { .pub-brand span:last-child { font-size: 14px; line-height: 1.25; } .pub-top { gap: 8px; } }
+
+/* my medicines page */
+.me-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.me-list li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.me-list li.done { background: var(--accent-soft); }
+.me-time { min-width: 96px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.me-what { flex: 1; display: grid; }
+.me-what span { color: var(--muted); font-size: 14px; }
+.me-ok { color: var(--accent); font-weight: 500; white-space: nowrap; }
+.me-warn { color: var(--bad); font-weight: 500; }
+.me-h { margin: 0 0 8px; font-size: 18px; }
+.me-list form { margin: 0; }
+.me-list .pub-btn.ghost { height: 38px; padding: 0 14px; }
+@media (max-width: 480px) { .me-time { min-width: 76px; font-size: 14px; } }

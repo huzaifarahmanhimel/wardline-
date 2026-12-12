@@ -1464,3 +1464,24 @@ a.stat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .am-past li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); font-size: 13px; }
 @media (max-width: 1100px) { .am-split { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .am-form { grid-template-columns: 1fr; } .am-steps { grid-template-columns: repeat(3, 1fr); } .am-age { margin-left: 0; width: 100%; } }
+
+/* follow-up care */
+.fu-pad { padding: 14px 20px 16px; margin: 0; }
+.fu-list { list-style: none; margin: 0; padding: 0; }
+.fu-list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.fu-list li > div { display: grid; gap: 2px; min-width: 0; }
+.fu-list .muted { font-size: 12px; }
+.fu-right { text-align: right; justify-items: end; }
+.care-form { display: grid; gap: 8px; padding: 12px 20px; }
+.care-form input, .care-form select { min-width: 0; }
+.care-times { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.care-times label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.care-list { padding: 4px 20px 8px; display: grid; gap: 4px; }
+.care-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.care-row .icon { margin-right: 8px; vertical-align: -3px; }
+.care-form.issue { display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+.care-form > select:first-child, .care-form > .care-times, .care-form > button { grid-column: 1 / -1; }
+.care-form input:not([type=checkbox]), .care-form select { width: 100%; }
+.care-times input[type=checkbox] { width: 16px; height: 16px; min-width: 0; padding: 0; flex: none; }
+.care-times input:not([type=checkbox]):not([type=date]) { width: 160px; }
+.care-times select { width: auto; flex: 1; min-width: 160px; }

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Follow-up care{% endblock %}
+{% block top_actions %}<form method="post" action="{{ url_for('followups_run') }}" style="display:inline"><button class="btn">{{ ui.icon('play') }}Send due reminders now</button></form>{{ super() }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Follow-up care</h1>
+    <p class="sub">Reminders for what staff entered on each patient: medicine times, a course running out, the follow-up visit and bills due. Wardline never chooses a medicine or a dose. Add a prescription from the patient's page.</p>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="card stat lead"><div class="ic">{{ ui.icon('package') }}</div><div class="label">Courses running</div><div class="figure num">{{ st.active }}</div><div class="note">{{ st.patients }} patients</div></div>
+  <div class="card stat"><div class="label">Ending within 2 days</div><div class="figure num" style="{{ 'color:var(--warn)' if st.ending }}">{{ st.ending }}</div><div class="note">alerted once</div></div>
+  <div class="card stat"><div class="label">Doses today</div><div class="figure num">{{ st.doses_taken }}<small> / {{ st.doses_sent }}</small></div><div class="note">ticked taken of reminders sent</div></div>
+  <div class="card stat"><div class="label">To collect</div><div class="figure num">{{ st.dues_total|money }}</div><div class="note">{{ st.dues }} bills, {{ st.dues_late }} late</div></div>
+</div>
+
+<div class="split">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Running out this week</h2><span class="mono muted">{{ ending|length }}</span></div>
+      {% if not ending %}<p class="muted fu-pad">No course ends in the next 7 days.</p>{% endif %}
+      <ul class="fu-list">
+        {% for r in ending %}
+        <li><div><a class="go-link" href="{{ url_for('patient', pid=r.patient_id) }}#care">{{ r.pname }}</a><span class="muted">{{ r.drug }}</span></div>
+          <div class="fu-right"><b class="mono" style="{{ 'color:var(--warn)' if r.left <= 2 }}">{{ r.left }} {{ 'day' if r.left == 1 else 'days' }}</b><span class="muted mono">ends {{ r.last.strftime('%a %d %b') }}</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Follow-up visits</h2><span class="mono muted">{{ vis|length }}</span></div>
+      {% if not vis %}<p class="muted fu-pad">No follow-up visit is waiting. Set one from a patient's page.</p>{% endif %}
+      <ul class="fu-list">
+        {% for v in vis %}
+        <li><div><a class="go-link" href="{{ url_for('patient', pid=v.patient_id) }}#care">{{ v.pname }}</a><span class="muted">{{ v.note or 'Follow-up visit' }}{% if v.prov %} · {{ v.prov }}{% endif %}</span></div>
+          <div class="fu-right"><span class="tag">{{ 'Booked' if v.status == 'booked' else ('Overdue' if v.days_to < 0 else 'Not booked yet') }}</span><span class="muted mono">by {{ v.due_on|dt('%d %b') }}</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Bills to collect</h2><span class="mono muted">{{ dues|length }}</span></div>
+      {% if not dues %}<p class="muted fu-pad">Nothing outstanding.</p>{% endif %}
+      <ul class="fu-list">
+        {% for d in dues %}
+        <li><div><a class="go-link" href="{{ url_for('patient', pid=d.patient_id) }}#bills">{{ d.pname }}</a><span class="muted">CL-{{ '%04d' % d.claim }}</span></div>
+          <div class="fu-right"><b class="mono">{{ d.balance|money }}</b><span class="muted mono" style="{{ 'color:var(--bad)' if d.days_to < 0 }}">{{ ('due ' ~ d.due.strftime('%d %b')) if d.days_to >= 0 else ((-d.days_to) ~ ' days late') }}</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Pharmacy outlook, 14 days</h2><span class="mono muted">{{ st.short }} short</span></div>
+      <p class="muted fu-pad" style="padding-bottom:0">From courses running now. "If refilled" adds the same course again for patients whose course ends within 7 days.</p>
+      {% if not outlook %}<p class="muted fu-pad">No running course is linked to a stocked medicine.</p>{% endif %}
+      <ul class="fu-list">
+        {% for r in outlook %}
+        <li><div><span>{{ r.item }}</span><span class="muted">{{ r.patients }} patients · {{ r.refills }} due back</span></div>
+          <div class="fu-right"><b class="mono" style="{{ 'color:var(--bad)' if r.short }}">{{ r.on_hand }} on hand</b>
+            <span class="muted mono">need {{ r.d14 }}{% if r.refill_units %} + {{ r.refill_units }} if refilled{% endif %} {{ r.unit }}s</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Recently sent</h2></div>
+      {% if not log_rows %}<p class="muted fu-pad">Reminders appear here as they go out.</p>{% endif %}
+      <ul class="fu-list">
+        {% for m in log_rows %}
+        <li><div><span>{{ m.pname }}</span><span class="muted">{{ m.kind }}</span></div><div class="fu-right"><span class="muted mono">{{ m.created_at|dt('%d %b %H:%M') }}</span><span class="tag">{{ m.channel }}</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

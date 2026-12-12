@@ -19,10 +19,11 @@ TASKS = [
     ("orders", "Purchase orders raised", "inventory", 15, "checking stock and writing an order"),
     ("bills", "Bills and insurance claims made", "billing", 20, "adding up charges and filing a claim"),
     ("ambulance", "Ambulance trips coordinated", "ambulance", 8, "phoning drivers, the caller and the emergency team"),
+    ("followup", "Medicine, visit and payment reminders", "followup", 1, "calling or texting each patient by hand"),
     ("voice", "Actions done by voice", "voice", 1, "clicks and typing saved per action"),
 ]
 AGENT_NAMES = {"scheduling": "Scheduling", "comms": "Patient messages", "beds": "Bed management", "staffing": "Staffing",
-               "inventory": "Supplies", "billing": "Billing", "voice": "Voice assistant", "ambulance": "Ambulance"}
+               "inventory": "Supplies", "billing": "Billing", "voice": "Voice assistant", "ambulance": "Ambulance", "followup": "Follow-up care"}
 DEFAULT_RATE = 150      # ৳ per staff hour (roughly a ৳26,000 monthly salary over 176 hours)
 WEEK_HOURS = 48         # one full-time staff member's week
 
@@ -63,6 +64,7 @@ def counts(con, since):
         "bills": audit("billing", "submitted", "patient invoice"),
         "voice": q("SELECT COUNT(*) FROM audit_log WHERE ts>=? AND detail LIKE '%by voice%'"),
         "ambulance": q("SELECT COUNT(*) FROM audit_log WHERE ts>=? AND action='dispatched' AND entity='amb_requests'"),
+        "followup": q("SELECT COUNT(*) FROM messages WHERE created_at>=? AND kind IN ('dose reminder','medicine running out','medicine ended','follow-up visit','payment reminder')"),
     }
 
 

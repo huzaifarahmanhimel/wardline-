@@ -147,6 +147,17 @@ heavy rain) and warns the right doctors. It predicts patient load; it never judg
   switches to counts from the appointments table (it needs about 5 weeks of real data to work).
 - Runs daily with the other agents (Vercel cron), or with "Check now". Voice: "rogir chap kemon?"
 
+## Follow-up care (/followups, patient page /me/<code>)
+Staff type in what a doctor or nurse prescribed (medicine, dose as written, times, days, a note) on the patient's page, and optionally the date the patient should see the doctor again. Wardline then only reminds. It never picks a medicine, a dose or a duration, and the AI is not involved.
+- **Dose reminders** at each time set, on Telegram with a "taken" button. Patients without Telegram get a queued SMS.
+- **Running-out alert** two days before a course ends, with a link to book the follow-up. A finished course is closed and the patient told once.
+- **Follow-up visit** reminded two days before. If the date passes with no booking, a person is asked to call.
+- **Payments**: a bill is due 7 days after it is made. Reminders go before it is due and when it is late. A week late goes to Needs a person.
+- **Patient's own page** `/me/<code>`: today's medicine times with a "taken" tick, how long each lasts, the doctor visit, what is left to pay. The link goes in every reminder. Patients can also type "my medicines" in the chat.
+- **Pharmacy outlook**: medicines in running courses plus patients due back for the same course, against what is on the shelf. A shortfall goes to Needs a person with a one-tap order.
+- Reminders are sent after every change on the site and by `/cron/serial?key=CRON_SECRET` (point a free pinger at it every 5 to 10 minutes for exact dose times). The daily cron also runs the agent.
+- Voice: "follow up kemon?", "kar oshudh shesh hobe?".
+
 ## Patient booking site (/book)
 
 The patient side lives in the same project, at public pages that need no login (`patient_site.py`, `templates/patient/`):

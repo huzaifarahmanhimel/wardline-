@@ -108,6 +108,7 @@ PERMISSIONS = {
     "billing": {"charges", "claims", "admissions", "appointments", "patient_items", "inventory", "exceptions", "audit_log"},
     "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients", "serial_alerts", "amb_requests"},  # patients: chatbot registration only
     "ambulance": {"ambulances", "amb_requests", "exceptions", "audit_log"},
+    "followup": {"rx_events", "fu_visits", "rx", "messages", "exceptions", "audit_log"},
     "surge": {"surge_alerts", "surge_replies", "doctor_links", "daily_load", "weather_days", "settings", "exceptions", "audit_log"},
     "staff": None,  # humans: unrestricted on admin tables
 }
@@ -587,6 +588,9 @@ def seed(con, rng=None):
     ensure_chat(con)
     ensure_packages(con)
     seed_usage(con, rng)
+    import followup
+    followup.ensure(con)
+    followup.seed_demo(con)
 
     # inbound patient messages waiting for the comms agent
     for p, body in [(40, "Can I move my appointment on Sunday to the afternoon?"),
@@ -624,6 +628,9 @@ def init(reset=False):
         import ambulance
         ambulance.ensure(con)
         ensure_chat(con)
+        import followup
+        followup.ensure(con)
+        followup.seed_demo(con)
         con.commit()
     con.close()
 

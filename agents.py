@@ -595,8 +595,25 @@ class AmbulanceAgent:
         return ambulance.check(con)
 
 
+FOLLOW_SEND = None   # set by the app: send(chat_id, text, inline_keyboard) on Telegram
+FOLLOW_BASE = None   # set by the app: the public web address patients can open
+
+
+class FollowUpAgent:
+    key = "followup"
+    name = "Follow-up care"
+    summary = "Reminds patients of the medicines staff entered, when a course runs out, the follow-up visit and bills due; flags what the pharmacy will need"
+    ai_role = None   # no AI here: every reminder comes from what a clinician or the billing desk entered
+
+    def run(self, con):
+        import followup
+        c = followup.run(con, send=FOLLOW_SEND, base=(FOLLOW_BASE() if FOLLOW_BASE else ""))
+        return (f"{c['dose']} dose reminders, {c['low']} running-out alerts, {c['visit']} visit reminders, {c['pay']} payment reminders"
+                + (f", {c['flag']} items for a person" if c["flag"] else ""))
+
+
 AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent(),
-                             AmbulanceAgent())}
+                             AmbulanceAgent(), FollowUpAgent())}
 
 
 # ------------------------------------------------------------------ human actions

@@ -146,6 +146,8 @@ def more_actions(t, text, out):
     T = t.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
     if re.search(r"(ambulance|অ্যাম্বুলেন্স|এম্বুলেন্স|ambulence)", t):
         return out("ambulance")
+    if re.search(r"(follow.?up|ওষুধ শেষ|oshudh shesh|osudh shesh|medicine (run|ending|finish)|who.*(medicine|medication).*(run|end)|ফলো.?আপ)", t):
+        return out("followups")
     if re.search(r"(surge|crisis|krisis|sonkot|ক্রাইসিস|সংকট|chap kemon|chap ki|rogir chap|রোগীর চাপ|চাপ কেমন|dengue|ডেঙ্গু|which department.*(busy|pressure)|kon bibhag)", t):
         return out("surge")
     if re.search(r"(koto (shomoy|somoy|time|taka) (bachlo|bachalo|bacha|save)|time saved|how much (time|money).*(save|saved)|\bimpact\b|\broi\b|কত সময় বাঁচ|কত টাকা বাঁচ)", t):

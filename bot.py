@@ -26,6 +26,8 @@ RESCHED_WORDS = re.compile(r"(reschedul|change.*(time|appointment)|move.*(visit|
                            r"time change|date change|পিছিয়ে|pichiye|ager din|onno din)", re.I)
 CANCEL_WORDS = re.compile(r"(cancel|batil|বাতিল|ক্যান্সেল|asbo na|আসবো না|ashbo na)", re.I)
 MINE_WORDS = re.compile(r"(my appointment|amar appointment|amar serial|আমার সিরিয়াল|আমার অ্যাপয়েন্ট|kobe amar|when is my|কবে আমার)", re.I)
+BASE_URL = None   # set by the app: the public web address patients can open
+CARE_WORDS = re.compile(r"(amar oshudh|amar osudh|amar medicine|my medicine|my medication|oshudher somoy|ওষুধের সময়|আমার ওষুধ|ওষুধ কখন|medicine time|amar bokeya|আমার বকেয়া|বকেয়া|how much do i owe|my balance|my bill|amar bill)", re.I)
 HUMAN_WORDS = re.compile(r"(human|agent|manush|মানুষ|staff|front desk|reception|kotha bolte|কথা বলতে|call me)", re.I)
 RESET_WORDS = re.compile(r"^\s*(?:(?:menu|start|/start|hi|hello|hey|salam|assalamu\w*|stop|thak|baad)\b|মেনু|আসসালামু|হ্যালো|থাক|বাদ)", re.I)
 YES = re.compile(r"^\s*(?:(?:yes|y|ha|haa|haan|hya|hm|ok|okay|ji|thik ache|confirm)\b|জি|হ্যাঁ|হ্যা|হা|ঠিক আছে)", re.I)
@@ -391,6 +393,8 @@ class Bot:
                 self.say("আপনার সামনে কোনো অ্যাপয়েন্টমেন্ট নেই। বুক করবেন?", "You have no upcoming appointments. Would you like to book one?",
                          buttons=["ডাক্তার দেখাতে চাই"] if self.lang == "bn" else ["Book a doctor"])
             return self.finish()
+        if kind == "care":
+            return self.my_care()
         if kind == "clinical":
             self.nurse(text)
             self.say("এটা চিকিৎসা নিয়ে প্রশ্ন, তাই আমি উত্তর দিতে পারবো না। একজন নার্সকে জানিয়েছি, উনি আপনাকে ফোন করবেন। অবস্থা খারাপ হলে এখনই ইমার্জেন্সিতে আসুন বা ৯৯৯ এ কল করুন।\nডাক্তার দেখাতে চাইলে বলুন, সিরিয়াল দিয়ে দিচ্ছি।",
@@ -414,8 +418,46 @@ class Bot:
                  buttons=["ডাক্তার দেখাতে চাই", "আমার সিরিয়াল কবে?"] if self.lang == "bn" else ["Book a doctor", "When is my appointment?"])
         return self.finish()
 
+    @staticmethod
+    def base_url():
+        return BASE_URL() if BASE_URL else ""
+
+    def my_care(self):
+        """What staff entered for this patient: today's medicine times, next visit, what is due. Never advice."""
+        import followup
+        if not self.s["patient_id"]:
+            self.say("আপনার তথ্য দেখাতে আগে আপনাকে চিনতে হবে। 'ডাক্তার দেখাতে চাই' লিখুন, আমি আপনার নম্বর চেয়ে নেবো।",
+                     "I need to know who you are first. Type 'Book a doctor' and I'll ask for your number.",
+                     buttons=["ডাক্তার দেখাতে চাই"] if self.lang == "bn" else ["Book a doctor"])
+            return self.finish()
+        pid = self.s["patient_id"]
+        B = self.lang == "bn"
+        plan = followup.today_plan(self.con, pid)
+        dues = followup.dues(self.con, pid)
+        vis = [v for v in followup.visits(self.con, pid) if v["status"] in ("open", "booked")]
+        link = followup.me_url(self.con, pid, self.base_url())
+        lines_bn, lines_en = [], []
+        for x in plan:
+            what = x["drug"] + (f", {x['dose']}" if x["dose"] else "")
+            lines_bn.append(f"{'✅' if x['taken'] else '💊'} {followup.label_time(x['time'])}: {what}")
+            lines_en.append(f"{'✅' if x['taken'] else '💊'} {followup.label_time(x['time'], False)}: {what}")
+        if not plan:
+            lines_bn.append("আজ কোনো ওষুধের সময় নেই।")
+            lines_en.append("No medicine times today.")
+        for v in vis[:1]:
+            lines_bn.append(f"🩺 ডাক্তারের সাথে দেখা: {followup.bn(v['due_on'][8:10] + '/' + v['due_on'][5:7])} এর মধ্যে")
+            lines_en.append(f"🩺 See the doctor by {v['due_on'][8:10]}/{v['due_on'][5:7]}")
+        for d in dues[:2]:
+            lines_bn.append(f"💳 বকেয়া {followup.taka(d['balance'])}, {followup.bn(d['due'].strftime('%d/%m'))} এর মধ্যে")
+            lines_en.append(f"💳 {followup.taka(d['balance'])} to pay by {d['due']:%d %b}")
+        tail = f"\n{link}" if link else ""
+        self.say("\n".join(lines_bn) + tail, "\n".join(lines_en) + tail)
+        return self.finish()
+
     def classify(self, text):
         from agents import is_clinical, CommsAgent
+        if CARE_WORDS.search(text or ""):
+            return {"intent": "care"}
         fx = facts(self.con, self.hospital)
         out = ai._chat(
             "You read one message from a hospital patient (English, Bangla or Banglish) for an admin chatbot.\n"

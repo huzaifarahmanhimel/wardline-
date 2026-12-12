@@ -1,6 +1,7 @@
 """The patient side: a public booking page (/book) and a live status page for each booking (/s/<code>).
 No login. Shows only doctors, departments and free slots; never another patient's details.
 Bookings go into the same database, so they appear on the admin Appointments page at once."""
+import re
 import secrets
 import sys
 from datetime import date, datetime, timedelta
@@ -346,3 +347,40 @@ def ambulance_cancel(code):
         con.commit()
     con.close()
     return redirect(url_for("public.ambulance_track", code=code.upper()))
+
+
+# ------------------------------------------------------------------ my medicines, visit and payments
+
+def _me_view(code):
+    import followup
+    con = db.connect()
+    followup.ensure(con)
+    p = followup.by_code(con, code)
+    if not p:
+        con.close()
+        return None
+    pid = p["id"]
+    v = dict(p=p, plan=followup.today_plan(con, pid), care=[c for c in followup.courses(con, pid) if c["state"] in ("active", "ending")],
+             visits=[x for x in followup.visits(con, pid) if x["status"] in ("open", "booked")], dues=followup.dues(con, pid), code=code.upper())
+    con.close()
+    return v
+
+
+@bp.route("/me/<code>")
+def me(code):
+    B = lang() == "bn"
+    d = _me_view(code)
+    return render_template("patient/me.html", B=B, d=d, hospital=A().HOSPITAL, followup=__import__("followup"))
+
+
+@bp.post("/me/<code>/taken")
+def me_taken(code):
+    import followup
+    con = db.connect()
+    p = followup.by_code(con, code)
+    rid, hhmm = request.form.get("rx", type=int), (request.form.get("t") or "").replace(":", "")
+    if p and rid and re.fullmatch(r"\d{4}", hhmm) and con.execute("SELECT 1 FROM rx WHERE id=? AND patient_id=?", (rid, p["id"])).fetchone():
+        followup.mark_taken(con, rid, date.today().isoformat(), hhmm)
+        con.commit()
+    con.close()
+    return redirect(url_for("public.me", code=code) + "#today")

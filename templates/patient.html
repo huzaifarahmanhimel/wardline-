@@ -112,6 +112,62 @@
       {% if journey|length > 16 %}<div class="muted" style="padding:0 20px 16px;font-size:12px">{{ journey|length - 16 }} earlier touchpoints not shown</div>{% endif %}
     </section>
 
+    {# ---------- 5b. Follow-up care #}
+    <section class="card" id="care">
+      <div class="card-head"><h2>Follow-up care</h2><span class="mono muted">{{ care|selectattr('state','in',['active','ending'])|list|length }} running</span></div>
+      <p class="auto-note">{{ ui.icon('checks') }}Type in what the doctor or nurse prescribed. Wardline only reminds the patient. It never picks a medicine or a dose.</p>
+      {% if care %}
+      <table class="lines">
+        <tr><th>Medicine</th><th>Times</th><th class="num">Left</th><th></th></tr>
+        {% for c in care %}
+        <tr>
+          <td><div>{{ c.drug }}{% if c.dose %}, {{ c.dose }}{% endif %}</div><div class="mono muted">{{ c.days }} days from {{ c.start_date|dt('%d %b') }}{% if c.note %} · {{ c.note }}{% endif %}</div></td>
+          <td class="mono">{{ c.times_list|join(', ') }}</td>
+          <td class="num">{% if c.state == 'stopped' %}<span class="tag">Stopped</span>{% elif c.state == 'finished' %}<span class="tag">Finished</span>
+            {% elif c.starts_later %}<span class="tag">Starts {{ c.start_date|dt('%d %b') }}</span>
+            {% else %}<span class="mono" style="{{ 'color:var(--warn)' if c.state == 'ending' }}">{{ c.left }} {{ 'day' if c.left == 1 else 'days' }}</span>{% endif %}</td>
+          <td class="num">{% if c.state in ('active', 'ending') %}<form method="post" action="{{ url_for('rx_stop', rid=c.id) }}"><button class="btn small quiet" title="Stop reminders for this medicine" aria-label="Stop {{ c.drug }}">{{ ui.icon('x') }}</button></form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<div class="empty" style="padding:12px 20px">No medicines entered yet.</div>{% endif %}
+      <form class="issue care-form" method="post" action="{{ url_for('rx_add', pid=p.id) }}">
+        <select name="item_id" aria-label="Medicine from the pharmacy">
+          <option value="">Medicine from the pharmacy</option>
+          {% for it in meds %}<option value="{{ it.id }}">{{ it.item }}</option>{% endfor %}
+        </select>
+        <input name="drug" placeholder="or type another name" aria-label="Other medicine name">
+        <input name="dose" placeholder="Dose as prescribed, e.g. 1 tablet" aria-label="Dose as prescribed">
+        <input type="number" name="days" min="1" max="365" placeholder="Days" aria-label="Number of days" required>
+        <input name="note" placeholder="Note, e.g. after food" aria-label="Note">
+        <div class="care-times">
+          <label><input type="checkbox" name="slot" value="08:00"> সকাল 8:00</label>
+          <label><input type="checkbox" name="slot" value="14:00"> দুপুর 2:00</label>
+          <label><input type="checkbox" name="slot" value="21:00"> রাত 9:00</label>
+          <input name="custom" placeholder="Other times, e.g. 18:30" aria-label="Other times">
+        </div>
+        <div class="care-times">
+          <label>Follow-up visit by <input type="date" name="visit_on" aria-label="Follow-up visit date"></label>
+          <select name="provider_id" aria-label="Doctor for the follow-up"><option value="">Any doctor</option>{% for d in providers %}<option value="{{ d.id }}">{{ d.name }} · {{ d.clinic }}</option>{% endfor %}</select>
+        </div>
+        <button class="btn go">Add and start reminders</button>
+      </form>
+      {% if care_visits %}
+      <div class="care-list">
+        {% for v in care_visits %}
+        <div class="care-row"><span>{{ ui.icon('calendar') }}Follow-up visit by <b>{{ v.due_on|dt('%d %b') }}</b>{% if v.prov %} · {{ v.prov }}{% endif %}{% if v.note %} · {{ v.note }}{% endif %}</span>
+          <span class="tag">{{ 'Booked' if v.status == 'booked' else 'Done' if v.status == 'done' else ('Overdue' if v.days_to < 0 else 'Not booked yet') }}</span></div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if care_dues %}
+      <div class="care-list">
+        {% for d in care_dues %}<div class="care-row"><span>{{ ui.icon('receipt') }}{{ d.balance|money }} to pay by <b>{{ d.due.strftime('%d %b') }}</b></span><span class="tag">{{ 'Overdue' if d.days_to < 0 else 'Due in ' ~ d.days_to ~ ' days' }}</span></div>{% endfor %}
+      </div>
+      {% endif %}
+      <p class="muted" style="padding:0 20px 16px;font-size:12px">The patient's own page: <a class="go-link" href="{{ care_url }}" target="_blank">{{ care_url }}</a></p>
+    </section>
+
     {# ---------- 5a. Medicines, saline, consumables and services given #}
     <section class="card" id="items">
       <div class="card-head">

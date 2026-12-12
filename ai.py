@@ -272,6 +272,7 @@ Actions (staff will confirm before anything happens):
 - list_decisions {} / approve_decision {"number": n} / reject_decision {"number": n}   items waiting on the Needs a person page
 - help {}   what can I say
 - ambulance {}   how many ambulances are free, open trips
+- followups {}   whose medicine is running out, follow-up visits, overdue bills
 - surge {}   which departments are under pressure / crisis / dengue load
 - impact {"month": true|false}   how much time or money the agents saved
 - patient_info {"name": "<6-digit MRN>"}   the user says only a patient's number

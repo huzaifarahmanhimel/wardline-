@@ -1,0 +1,54 @@
+{% extends "patient/base.html" %}
+{% block title %}{{ 'আমার ওষুধ ও পেমেন্ট' if B else 'My medicines and payments' }}{% endblock %}
+{% block content %}
+{% if not d %}
+<section class="pub-card"><h1>{{ 'পেজ পাওয়া যায়নি' if B else 'Page not found' }}</h1>
+  <p>{{ 'লিংকটা আবার দেখুন, অথবা হাসপাতালে ফোন করুন:' if B else 'Check the link, or call the hospital:' }} <b>{{ hospital.phone }}</b></p></section>
+{% else %}
+<section class="pub-card" id="today">
+  <h1>{{ d.p.name }}</h1>
+  <p class="pub-small" style="margin-top:0">{{ 'আজকের ওষুধ' if B else "Today's medicines" }}. {{ 'এগুলো ডাক্তার বা নার্স যা লিখেছেন তা-ই। বদলাতে বা প্রশ্ন করতে হাসপাতালে জানান।' if B else 'These are exactly what your doctor or nurse entered. To change anything or ask a question, contact the hospital.' }}</p>
+  {% if not d.plan %}<p>{{ 'আজ কোনো ওষুধের সময় নেই।' if B else 'No medicine times today.' }}</p>{% endif %}
+  <ul class="me-list">
+    {% for x in d.plan %}
+    <li class="{{ 'done' if x.taken }}">
+      <div class="me-time">{{ followup.label_time(x.time, B) }}</div>
+      <div class="me-what"><b>{{ x.drug }}</b><span>{{ x.dose }}{% if x.note %} · {{ x.note }}{% endif %}</span></div>
+      {% if x.taken %}<span class="me-ok">✓ {{ 'খেয়েছি' if B else 'Taken' }}</span>
+      {% elif x.past %}<form method="post" action="{{ url_for('public.me_taken', code=d.code) }}"><input type="hidden" name="rx" value="{{ x.rx }}"><input type="hidden" name="t" value="{{ x.time }}"><button class="pub-btn ghost">{{ 'খেয়েছি' if B else 'I took it' }}</button></form>
+      {% else %}<span class="muted">{{ 'পরে' if B else 'Later' }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if d.care %}
+<section class="pub-card">
+  <h2 class="me-h">{{ 'কতদিন চলবে' if B else 'How long each lasts' }}</h2>
+  <ul class="me-list">
+    {% for c in d.care %}
+    <li><div class="me-what"><b>{{ c.drug }}</b><span>{{ ('শেষ ' ~ c.last.strftime('%d/%m')) if B else ('Ends ' ~ c.last.strftime('%d %b')) }}</span></div>
+      <span class="{{ 'me-warn' if c.left <= 2 }}">{{ ((c.left|string|replace('0','০')|replace('1','১')|replace('2','২')|replace('3','৩')|replace('4','৪')|replace('5','৫')|replace('6','৬')|replace('7','৭')|replace('8','৮')|replace('9','৯')) ~ ' দিন বাকি') if B else (c.left ~ (' day left' if c.left == 1 else ' days left')) }}</span></li>
+    {% endfor %}
+  </ul>
+  {% if d.care|selectattr('left', 'le', 2)|list %}<p class="pub-ok">{{ 'ওষুধ শেষ হয়ে আসছে। ডাক্তারের সাথে দেখা করুন বা ফার্মেসিতে জানান।' if B else 'A medicine is running out. Please see your doctor or tell the pharmacy.' }}</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="pub-card">
+  <h2 class="me-h">{{ 'ডাক্তারের সাথে দেখা' if B else 'Doctor visit' }}</h2>
+  {% for v in d.visits %}
+  <p><b>{{ v.due_on[8:10] ~ '/' ~ v.due_on[5:7] }}</b> {{ 'এর মধ্যে' if B else 'is the date to see the doctor by' }}{% if v.prov %}, {{ v.prov }}{% endif %}{% if v.status == 'booked' %} · <span class="me-ok">{{ 'সিরিয়াল নেওয়া আছে' if B else 'Booked' }}</span>{% endif %}</p>
+  {% else %}<p>{{ 'এখন কোনো ফলো-আপ ঠিক করা নেই।' if B else 'No follow-up visit is set.' }}</p>{% endfor %}
+  <a class="pub-btn ghost" href="{{ url_for('public.book') }}">{{ 'সিরিয়াল নিন' if B else 'Book a serial' }}</a>
+</section>
+
+<section class="pub-card">
+  <h2 class="me-h">{{ 'বকেয়া' if B else 'To pay' }}</h2>
+  {% for x in d.dues %}
+  <p><b>৳{{ '{:,}'.format(x.balance) }}</b> · {{ ('দিতে হবে ' ~ x.due.strftime('%d/%m')) if B else ('pay by ' ~ x.due.strftime('%d %b')) }}{% if x.days_to < 0 %} · <span class="me-warn">{{ 'সময় পেরিয়ে গেছে' if B else 'overdue' }}</span>{% endif %}</p>
+  {% else %}<p>{{ 'কোনো বকেয়া নেই।' if B else 'Nothing to pay.' }}</p>{% endfor %}
+  {% if d.dues %}<p class="pub-small">{{ 'কাউন্টারে বা বিকাশে দিতে পারবেন। ' if B else 'Pay at the counter or by bKash. ' }}{{ hospital.phone }}</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

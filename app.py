@@ -549,13 +549,15 @@ def appointment_action(aid, action):
 def serial_sweep():
     """Send any serial updates that became due. Runs after every change on the site, so no background job is needed."""
     import serial
-    if not tg_token():
-        return 0
+    import followup
     con = db.connect()
     try:
-        n = serial.sweep(con, lambda chat, text: tg_send(chat, {"text": text}))
+        n = 0
+        if tg_token():
+            n = serial.sweep(con, lambda chat, text: tg_send(chat, {"text": text}))
+        c = followup.run(con, send=(lambda chat, text, kb=None: tg_send_kb(chat, text, kb)) if tg_token() else None, base=site_url())
         con.commit()
-        return n
+        return n + c["dose"] + c["low"] + c["visit"] + c["pay"]
     except Exception:
         app.logger.exception("serial sweep")
         con.rollback()
@@ -831,6 +833,89 @@ def cron_serial():
     if not secret or request.headers.get("Authorization") != f"Bearer {secret}" and request.args.get("key") != secret:
         return jsonify({"error": "unauthorized"}), 401
     return jsonify(sent=serial_sweep())
+
+
+# ------------------------------------------------------------------ follow-up care
+
+@app.route("/followups")
+def followups():
+    import followup
+    con = db.connect()
+    followup.ensure(con)
+    st = followup.summary(con)
+    ending = []
+    for r in con.execute("SELECT r.*, p.name pname, p.phone FROM rx r JOIN patients p ON p.id=r.patient_id WHERE r.status='active'"):
+        left = followup.days_left(r)
+        if 0 < left <= 7:
+            ending.append(dict(r, left=left, last=followup.last_day(r)))
+    ending.sort(key=lambda r: r["left"])
+    vis = [v for v in followup.visits(con) if v["status"] in ("open", "booked")]
+    dues = followup.dues(con)
+    out = followup.outlook(con)
+    log_rows = con.execute("SELECT m.*, p.name pname FROM messages m JOIN patients p ON p.id=m.patient_id WHERE m.kind IN "
+                           "('dose reminder','medicine running out','medicine ended','follow-up visit','payment reminder') ORDER BY m.id DESC LIMIT 12").fetchall()
+    con.close()
+    return render_template("followups.html", st=st, ending=ending, vis=vis, dues=dues, outlook=out, log_rows=log_rows)
+
+
+@app.post("/followups/run")
+def followups_run():
+    n = serial_sweep()
+    flash(f"{n} reminders sent" if n else "Nothing is due right now")
+    return back("followups")
+
+
+@app.post("/patients/<int:pid>/rx")
+def rx_add(pid):
+    import followup
+    f = request.form
+    times = ",".join(f.getlist("slot")) + "," + (f.get("custom") or "")
+    item = f.get("item_id", type=int)
+    drug = (f.get("drug") or "").strip()
+    con = db.connect()
+    if item and not drug:
+        it = con.execute("SELECT item FROM inventory WHERE id=?", (item,)).fetchone()
+        drug = it["item"] if it else ""
+    rid = followup.add(con, actor(), pid, drug, f.get("dose"), times, f.get("days", type=int) or 0, f.get("note"), item or None)
+    if rid and f.get("visit_on"):
+        followup.set_visit(con, actor(), pid, f.get("visit_on"), f.get("provider_id", type=int) or None, f.get("visit_note") or "")
+    con.commit()
+    con.close()
+    flash("Medicine added. The patient gets reminders at the times you set" if rid else "Add the medicine, at least one time, and the number of days")
+    return redirect(url_for("patient", pid=pid) + "#care")
+
+
+@app.post("/rx/<int:rid>/stop")
+def rx_stop(rid):
+    import followup
+    con = db.connect()
+    r = con.execute("SELECT patient_id FROM rx WHERE id=?", (rid,)).fetchone()
+    ok = followup.stop(con, actor(), rid)
+    con.commit()
+    con.close()
+    flash("Stopped. No more reminders for it" if ok else "Already stopped")
+    return redirect(url_for("patient", pid=r["patient_id"]) + "#care") if r else redirect(url_for("followups"))
+
+
+@app.post("/patients/<int:pid>/visit")
+def fu_visit_add(pid):
+    import followup
+    con = db.connect()
+    vid = followup.set_visit(con, actor(), pid, request.form.get("due_on"), request.form.get("provider_id", type=int) or None, request.form.get("note"))
+    con.commit()
+    con.close()
+    flash("Follow-up visit set. The patient is reminded two days before" if vid else "Pick a date")
+    return redirect(url_for("patient", pid=pid) + "#care")
+
+
+@app.post("/visits/<int:vid>/close")
+def fu_visit_close(vid):
+    con = db.connect()
+    v = con.execute("SELECT patient_id FROM fu_visits WHERE id=?", (vid,)).fetchone()
+    db.write(con, actor(), "UPDATE fu_visits SET status='cancelled' WHERE id=?", (vid,))
+    con.commit()
+    con.close()
+    return redirect(url_for("patient", pid=v["patient_id"]) + "#care") if v else redirect(url_for("followups"))
 
 
 @app.route("/beds")
@@ -1543,6 +1628,11 @@ def patient(pid):
                rel=reliability(con, pid), spend=spend_breakdown(bills), cover=cover_days(p),
                qr=qr_svg(url_for("patient", pid=pid, _external=True)),
                member_years=round((date.today() - date.fromisoformat((p["registered_at"] or date.today().isoformat())[:10])).days / 365, 1))
+    import followup
+    ctx.update(care=followup.courses(con, pid), care_visits=[v for v in followup.visits(con, pid) if v["status"] in ("open", "booked", "done")][:4],
+               care_dues=followup.dues(con, pid), care_plan=followup.today_plan(con, pid), care_url=followup.me_url(con, pid, ""),
+               meds=con.execute("SELECT * FROM inventory WHERE category='Medicine' ORDER BY item").fetchall(),
+               providers=con.execute("SELECT id, name, clinic FROM providers ORDER BY clinic").fetchall())
     con.close()
     return render_template("patient.html", **ctx)
 
@@ -1967,7 +2057,7 @@ def voice_ask():
     # fast path: simple questions and screen filters the keyword rules are sure about skip the AI call
     rule = voice.rule_parse(text, is_clinical, prev, page_key)
     FAST = {"beds_free", "waiting_room", "nurses_on", "stock_days", "messages_pending", "open_page", "show", "clinical", "run_agent", "place_beds", "place_one",
-            "appointments_today", "briefing", "patient_info", "impact", "surge", "ambulance"}
+            "appointments_today", "briefing", "patient_info", "impact", "surge", "ambulance", "followups"}
     if rule["command"] in FAST:
         cmd, source = rule, "rules"
     else:
@@ -2145,6 +2235,8 @@ def telegram_hook():
     if up.get("callback_query"):
         if (up["callback_query"].get("data") or "").startswith("am"):
             return amb_button(up["callback_query"])
+        if (up["callback_query"].get("data") or "").startswith("rx:"):
+            return rx_button(up["callback_query"])
         return surge_button(up["callback_query"])
     if up.get("edited_message"):          # a driver's live location moving
         em = up["edited_message"]
@@ -2388,6 +2480,35 @@ def surge_doctor_chat(chat_id, text):
         con.close()
 
 
+def rx_button(cq):
+    """A patient tapped "taken" under a dose reminder."""
+    import followup
+    data = cq.get("data") or ""
+    chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+    m = re.match(r"^rx:(\d+):(\d{8}):(\d{4})$", data)
+    answer, edit = "এই রিমাইন্ডার আর চালু নেই।", ""
+    con = db.connect()
+    try:
+        r = con.execute("SELECT * FROM rx WHERE id=?", (int(m.group(1)),)).fetchone() if m else None
+        own = r and chat_id and con.execute("SELECT 1 FROM chat_sessions WHERE channel='telegram' AND ext_id=? AND patient_id=?",
+                                            (str(chat_id), r["patient_id"])).fetchone()
+        if own:
+            d = m.group(2)
+            followup.mark_taken(con, r["id"], f"{d[:4]}-{d[4:6]}-{d[6:]}", m.group(3))
+            answer, edit = "ঠিক আছে, ধন্যবাদ!", "✅ খেয়েছেন"
+        con.commit()
+    except Exception:
+        app.logger.exception("rx button")
+        con.rollback()
+    finally:
+        con.close()
+    tg_call("answerCallbackQuery", {"callback_query_id": cq.get("id"), "text": answer[:190]}, timeout=4)
+    if edit and chat_id:
+        old = (cq.get("message") or {}).get("text") or ""
+        tg_call("editMessageText", {"chat_id": chat_id, "message_id": cq["message"]["message_id"], "text": (old + "\n\n" + edit)[:4000]}, timeout=4)
+    return jsonify(ok=True)
+
+
 def surge_button(cq):
     """A doctor tapped a button under a surge alert."""
     import surge
@@ -2590,6 +2711,10 @@ def reset():
 # surge alerts go to doctors on Telegram
 import agents as _agents  # noqa: E402
 _agents.SURGE_SEND = lambda chat, text, kb=None: tg_send_kb(chat, text, kb) if tg_token() else None
+_agents.FOLLOW_SEND = lambda chat, text, kb=None: tg_send_kb(chat, text, kb) if tg_token() else None
+_agents.FOLLOW_BASE = lambda: site_url()
+import bot as _bot  # noqa: E402
+_bot.BASE_URL = lambda: site_url()
 
 # the patient side: public booking page and live status pages (no login)
 from patient_site import bp as public_bp  # noqa: E402
