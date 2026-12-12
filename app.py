@@ -495,8 +495,22 @@ def schedule():
         x = d + timedelta(days=i)
         n = con.execute("SELECT COUNT(*) c FROM appointments WHERE date(start)=? AND status!='cancelled'", (x.isoformat(),)).fetchone()["c"]
         strip.append({"day": x, "n": n})
+    # grid: one row per slot time, one column per doctor; a long gap between times shows as a break
+    times = sorted({r["t"].strftime("%H:%M") for rows in timeline.values() for r in rows} |
+                   {datetime.fromisoformat(s["start"]).strftime("%H:%M") for s in slots})
+    cells = {p["id"]: {r["t"].strftime("%H:%M"): r for r in timeline.get(p["id"], [])} for p in providers}
+    grid = []
+    for i, tm in enumerate(times):
+        if i:
+            gap = (datetime.strptime(tm, "%H:%M") - datetime.strptime(times[i - 1], "%H:%M")).total_seconds() / 60
+            if gap >= 45:
+                grid.append({"brk": True, "label": f"Break, {times[i - 1]} to {tm}" if gap < 120 else "Break"})
+        grid.append({"t": tm, "now": any(c.get(tm, {}).get("now") for c in cells.values())})
+    first_now = next((g["t"] for g in grid if g.get("now")), None)
+    with_doc = sum(1 for p in providers if any((r.get("a") or {}).get("status") == "checked in" for r in timeline.get(p["id"], [])))
     con.close()
     return render_template("schedule.html", day=d, today=date.today(), is_today=is_today, strip=strip, providers=providers,
+                           grid=grid, cells=cells, first_now=first_now, with_doc=with_doc,
                            timeline=timeline, waiting=waiting, totals=totals, later_free=later_free,
                            patients=[dict(p) for p in patients], lines=lines,
                            prev=(d - timedelta(days=1)).isoformat(), nxt=(d + timedelta(days=1)).isoformat())

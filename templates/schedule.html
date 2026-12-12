@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Outpatient appointments</h1>
-    <p class="sub">Tap a visit to check in, mark seen or move it. Tap an open slot to book it straight away. The scheduling agent confirms by SMS and reminds patients a day ahead.</p>
+    <p class="sub">{{ 'Today' if is_today else day.strftime('%A %d %B') }}, by doctor. Tap a visit to check in or move it, or a free slot to book it.</p>
   </div>
 </div>
 
@@ -22,13 +22,15 @@
 </div>
 
 {# ---------- at a glance #}
-<div class="bed-sum ap-sum">
-  <button class="bs-item" data-status="all"><span class="bs-n mono">{{ totals.booked }}</span><span>Visits{{ ' today' if is_today }}</span></button>
-  <a class="bs-item" href="#waitroom"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.longest >= 30 }}">{{ totals.waiting }}</span>
-    <span>Waiting now{% if totals.waiting %} · longest {{ totals.longest }} min{% endif %}</span></a>
-  <button class="bs-item" data-status="late"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.late }}">{{ totals.late }}</span><span>Running late, not here yet</span></button>
-  <button class="bs-item" data-status="seen"><span class="bs-n mono">{{ totals.seen }}</span><span>Seen{% if totals.noshow %} · {{ totals.noshow }} no-show{% endif %}</span></button>
-  <button class="bs-item" data-status="open"><span class="bs-n mono accent-text">{{ totals.open }}</span><span>Open slots to book</span></button>
+<div class="ap2-stats">
+  <button class="ap2-stat" data-status="all"><span class="ap2-l">Booked{{ ' today' if is_today }}</span><b class="mono" data-count="{{ totals.booked }}">{{ totals.booked }}</b>
+    <span class="ap2-s">{{ totals.booked - totals.seen - totals.noshow - totals.waiting }} still to come{% if totals.noshow %} · {{ totals.noshow }} no-shows{% endif %}</span></button>
+  <a class="ap2-stat" href="#waitroom"><span class="ap2-l">Waiting</span><b class="mono" data-count="{{ totals.waiting }}">{{ totals.waiting }}</b>
+    <span class="ap2-s {{ 'warn-t' if totals.longest >= 20 }}">{% if totals.waiting %}longest {{ totals.longest }} min{% else %}nobody waiting{% endif %}</span></a>
+  <button class="ap2-stat" data-status="seen"><span class="ap2-l">Seen</span><b class="mono" data-count="{{ totals.seen }}">{{ totals.seen }}</b>
+    <span class="ap2-s">{{ with_doc }} of {{ providers|length }} doctors with a queue</span></button>
+  <button class="ap2-stat" data-status="open"><span class="ap2-l">Open slots</span><b class="mono accent-text" data-count="{{ totals.open }}">{{ totals.open }}</b>
+    <span class="ap2-s">{{ totals.late }} running late, not here yet</span></button>
 </div>
 
 {% if totals.missed %}
@@ -39,85 +41,80 @@
 </form>
 {% endif %}
 
-<div class="bed-tools">
-  <div class="tabs bed-filters" role="group" aria-label="Filter visits">
-    <button class="on" data-status="all">All</button>
-    <button data-status="come">To come</button>
-    <button data-status="waiting">Waiting</button>
-    <button data-status="seen">Seen</button>
-    <button data-status="open">Open slots</button>
-  </div>
-  <div class="tabs bed-filters doc-filter" role="group" aria-label="Filter by doctor">
-    <button class="on" data-doc="all">All doctors</button>
-    {% for p in providers %}<button data-doc="{{ p.id }}">{{ p.clinic }}</button>{% endfor %}
-  </div>
-  <div class="search bed-search">{{ ui.icon('search') }}<input id="aq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
+<div class="ap2-depts doc-filter" role="group" aria-label="Filter by department">
+  <button class="on" data-doc="all">All departments</button>
+  {% for p in providers %}<button data-doc="{{ p.id }}">{{ p.clinic }}</button>{% endfor %}
 </div>
 
-<div class="split wide">
-  <div class="stack" id="docs">
-    {% for p in providers %}{% set rows = timeline[p.id] %}
-    <section class="card doc" data-doc="{{ p.id }}">
-      <div class="card-head">
-        <div><h2>{{ p.name }}</h2><div class="muted" style="font-size:13px">{{ p.clinic }} · {{ p.room }}
-          {% set ln = lines.get(p.id) %}{% if ln and ln.in_line %} · <span class="mono" title="Pace {{ ln.pace_how }}">~{{ ln.pace }} min each</span>{% if ln.late_by >= 15 %} · <span class="warn-t">running {{ ln.late_by }} min late</span>{% endif %}{% endif %}</div></div>
-        {% set booked = rows|selectattr('a')|list|length %}
-        <span class="mono muted">{{ booked }} booked · {{ rows|rejectattr('a')|rejectattr('past')|list|length }} open</span>
+<div class="ap2-wrap">
+  <section class="card ap2-sched">
+    <div class="ap2-head">
+      <div><h2>Schedule</h2><p class="muted">{{ providers|length }} doctors seeing outpatients {{ 'today' if is_today else day.strftime('%A %d %b') }}</p></div>
+      <div class="ap2-tools">
+        <div class="tabs bed-filters" role="group" aria-label="Filter visits">
+          <button class="on" data-status="all">All</button><button data-status="come">To come</button><button data-status="waiting">Waiting</button><button data-status="seen">Seen</button><button data-status="open">Open</button>
+        </div>
+        <div class="search ap2-find">{{ ui.icon('search') }}<input id="aq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
       </div>
-      {% if rows %}
-      <div class="tl">
-        {% for r in rows %}
-        {% if r.a %}{% set a = r.a %}
-        {% set kind = 'seen' if a.status in ('completed','billed') else ('noshow' if a.status == 'no-show' else ('waiting' if a.status == 'checked in' else 'come')) %}
-        <div class="tl-row v-{{ kind }}{{ ' late' if a.late }}{{ ' missed' if a.missed }}{{ ' past' if r.past and kind != 'waiting' }}{{ ' now' if r.now }}" data-kind="{{ kind }}" data-late="{{ 1 if a.late else 0 }}" data-missed="{{ 1 if a.missed else 0 }}" data-q="{{ (a.pname ~ ' ' ~ a.mrn)|lower }}">
-          <button type="button" class="tl-main" data-appt="{{ a.id }}">
-            <span class="tl-time mono">{{ r.t.strftime('%H:%M') }}{% if r.now %}<span class="now-tag">Now</span>{% endif %}</span>
-            <span class="tl-who"><span class="tl-name">{{ a.pname }}</span><span class="muted tl-sub"><span class="mono">{{ a.mrn }}</span>{% if a.note %} · {{ a.note }}{% endif %}{% if a.code %} · <span class="mono">{{ a.code }}</span>{% endif %}{% if a.visits == 0 %} · first visit{% endif %}</span></span>
-            <span class="tl-status">
-              {% if kind == 'waiting' %}<span class="pill wait">Waiting {{ a.wait }} min</span>
-              {% elif a.missed %}<span class="pill no">Didn't come</span>
-              {% elif a.late %}<span class="pill late">Late</span>
-              {% elif kind == 'seen' %}<span class="pill seen">{{ 'Billed' if a.status == 'billed' else 'Seen' }}</span>
-              {% elif kind == 'noshow' %}<span class="pill no">No-show</span>
-              {% else %}<span class="pill">Booked</span>{% endif %}
-            </span>
-          </button>
-          <span class="tl-act">
-            {% if a.status == 'booked' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='checkin') }}"><button class="btn small">Check in</button></form>
-            {% elif a.status == 'checked in' %}<form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form>{% endif %}
-          </span>
-        </div>
-        {% elif not r.past %}
-        <div class="tl-row v-open{{ ' now' if r.now }}" data-kind="open" data-q="">
-          <button type="button" class="tl-main" data-slot="{{ r.slot.id }}" data-slotlabel="{{ r.t.strftime('%a %d %b, %H:%M') }} · {{ p.name }}">
-            <span class="tl-time mono">{{ r.t.strftime('%H:%M') }}{% if r.now %}<span class="now-tag">Now</span>{% endif %}</span>
-            <span class="tl-who"><span class="muted">Open slot</span></span>
-            <span class="tl-status"><span class="pill open">+ Book</span></span>
-          </button>
-        </div>
+    </div>
+    <div class="ap2-scroll" id="docs">
+      <div class="ap2-grid" style="--cols:{{ providers|length }}">
+        <div class="ap2-corner"></div>
+        {% for p in providers %}{% set ln = lines.get(p.id) %}
+        <div class="ap2-doc doc" data-doc="{{ p.id }}"><b>{{ p.name }}</b><span>{{ p.clinic }} · {{ p.room }}</span>
+          {% if ln and ln.in_line %}<span class="mono {{ 'warn-t' if ln.late_by >= 15 }}">~{{ ln.pace }} min each{% if ln.late_by >= 15 %}, {{ ln.late_by }} min late{% endif %}</span>{% endif %}</div>
+        {% endfor %}
+        {% for g in grid %}
+        {% if g.brk %}
+        <div class="ap2-brk" style="grid-column: 1 / -1"><span>{{ g.label }}</span></div>
+        {% else %}
+        <div class="ap2-time mono {{ 'now' if g.t == first_now }}" {{ 'id=nowRow' if g.t == first_now }}>{{ g.t }}{% if g.t == first_now %}<small>Now</small>{% endif %}</div>
+        {% for p in providers %}{% set r = cells[p.id].get(g.t) %}
+          {% if r and r.a %}{% set a = r.a %}
+          {% set kind = 'seen' if a.status in ('completed','billed') else ('noshow' if a.status == 'no-show' else ('waiting' if a.status == 'checked in' else 'come')) %}
+          <div class="ap2-cell tl-row v-{{ kind }}{{ ' late' if a.late }}{{ ' missed' if a.missed }}" data-doc="{{ p.id }}" data-kind="{{ kind }}" data-late="{{ 1 if a.late else 0 }}" data-missed="{{ 1 if a.missed else 0 }}" data-q="{{ (a.pname ~ ' ' ~ a.mrn)|lower }}">
+            <button type="button" class="ap2-card" data-appt="{{ a.id }}">
+              <span class="ap2-nm {{ 'struck' if kind == 'noshow' }}">{{ a.pname }}</span>
+              <span class="ap2-why">{{ a.note or ('First visit' if a.visits == 0 else 'Follow-up') }}</span>
+              {% if kind == 'waiting' %}<span class="ap2-pill wait"><i></i>Waiting {{ a.wait }} min</span>
+              {% elif a.missed %}<span class="ap2-pill no">Didn't come</span>
+              {% elif a.late %}<span class="ap2-pill late">Late</span>
+              {% elif kind == 'seen' %}<span class="ap2-pill seen">{{ 'Billed' if a.status == 'billed' else 'Seen' }}</span>
+              {% elif kind == 'noshow' %}<span class="ap2-pill no">No-show</span>
+              {% else %}<span class="ap2-pill">Booked</span>{% endif %}
+            </button>
+          </div>
+          {% elif r and not r.past %}
+          <div class="ap2-cell tl-row v-open" data-doc="{{ p.id }}" data-kind="open" data-q="">
+            <button type="button" class="ap2-card free" data-slot="{{ r.slot.id }}" data-slotlabel="{{ g.t }} · {{ p.name }}">+ Free slot</button>
+          </div>
+          {% else %}
+          <div class="ap2-cell ap2-empty" data-doc="{{ p.id }}" aria-hidden="true"></div>
+          {% endif %}
+        {% endfor %}
         {% endif %}
         {% endfor %}
       </div>
-      {% else %}<div class="empty">No clinic this day</div>{% endif %}
-      <div class="empty doc-empty" hidden>Nothing matches here</div>
-    </section>
-    {% endfor %}
-  </div>
+      {% if not grid %}<div class="empty">No clinic this day</div>{% endif %}
+    </div>
+  </section>
 
   <div class="stack ap-side">
     {% if is_today %}
     <section class="card" id="waitroom">
-      <div class="card-head"><h2>Waiting room</h2><span class="mono muted">{{ waiting|length }}</span></div>
+      <div class="card-head"><h2>Waiting room</h2><span class="ap2-live"></span></div>
       {% if waiting %}
-      <ul class="queue">
+      <p class="muted ap2-wsub">{{ waiting|length }} waiting{% if waiting %} · longest {{ waiting[0].wait }} min{% endif %}</p>
+      <ul class="ap2-wr">
         {% for a in waiting %}
-        <li class="wr">
-          <div class="wr-top"><span class="tl-name">{{ a.pname }}</span><span class="pill wait {{ 'long' if a.wait >= 30 }} mono">{{ a.wait }} min</span></div>
-          <div class="wr-row"><span class="muted">{{ a.prov }} · {{ a.start|dt('%H:%M') }}</span>
-            <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small go">Seen</button></form></div>
+        <li style="--i:{{ loop.index0 }}" class="{{ 'more' if loop.index > 6 }}">
+          <span class="ap2-tok mono">{{ a.code or ('#' ~ loop.index) }}</span>
+          <span class="ap2-wt"><b>{{ a.pname }}</b><small class="{{ 'warn-t' if a.wait >= 30 }}">{{ a.prov }} · {{ a.wait }} min</small></span>
+          <form class="inline" method="post" action="{{ url_for('appointment_action', aid=a.id, action='complete') }}"><button class="btn small {{ 'go' if loop.first else 'quiet' }}">Seen</button></form>
         </li>
         {% endfor %}
       </ul>
+      {% if waiting|length > 6 %}<button type="button" class="btn small quiet ap2-wmore" id="wrMore">Show {{ waiting|length - 6 }} more</button>{% endif %}
       {% else %}<div class="empty">No one waiting</div>{% endif %}
     </section>
     {% endif %}
@@ -244,21 +241,19 @@
     q.addEventListener('input', render); render(); q.focus();
   }));
 
-  // filters
+  // filters: department hides columns, status and search dim the cells that do not match
   let status = 'all', doc = 'all';
+  const grid = document.querySelector('.ap2-grid');
   const apply = () => {
     const q = document.getElementById('aq').value.trim().toLowerCase();
-    document.querySelectorAll('.doc').forEach(card => {
-      const showCard = doc === 'all' || card.dataset.doc === doc;
-      card.hidden = !showCard;
-      let n = 0;
-      card.querySelectorAll('.tl-row').forEach(r => {
-        const k = r.dataset.kind;
-        const okS = status === 'all' || (status === 'late' ? r.dataset.late === '1' : status === 'missed' ? r.dataset.missed === '1' : status === 'seen' ? (k === 'seen' || k === 'noshow') : k === status);
-        const okQ = !q || r.dataset.q.includes(q);
-        r.hidden = !(okS && okQ); n += !r.hidden;
-      });
-      const em = card.querySelector('.doc-empty'); if (em) em.hidden = n > 0 || !card.querySelector('.tl-row');
+    if (grid) grid.style.setProperty('--cols', doc === 'all' ? {{ providers|length }} : 1);
+    document.querySelectorAll('.ap2-grid [data-doc]').forEach(c => { c.hidden = doc !== 'all' && c.dataset.doc !== doc; });
+    document.querySelectorAll('.ap2-cell.tl-row').forEach(r => {
+      const k = r.dataset.kind;
+      const okS = status === 'all' || (status === 'late' ? r.dataset.late === '1' : status === 'missed' ? r.dataset.missed === '1' : status === 'seen' ? (k === 'seen' || k === 'noshow') : k === status);
+      const okQ = !q || r.dataset.q.includes(q);
+      r.classList.toggle('dim', !(okS && okQ));
+      r.classList.toggle('hit', !!q && okQ && k !== 'open');
     });
   };
   document.querySelectorAll('[data-status]').forEach(b => b.addEventListener('click', () => {
@@ -266,12 +261,18 @@
     document.querySelectorAll('.bed-filters [data-status]').forEach(x => x.classList.toggle('on', x.dataset.status === status));
     apply();
   }));
-  document.querySelectorAll('[data-doc]').forEach(b => b.matches('button') && b.addEventListener('click', () => {
+  document.querySelectorAll('.doc-filter button').forEach(b => b.addEventListener('click', () => {
     doc = b.dataset.doc;
     document.querySelectorAll('.doc-filter button').forEach(x => x.classList.toggle('on', x === b));
     apply();
   }));
   document.getElementById('aq').addEventListener('input', apply);
+  const wm = document.getElementById('wrMore');
+  if (wm) wm.addEventListener('click', () => { document.querySelectorAll('.ap2-wr li.more').forEach(li => li.classList.remove('more')); wm.remove(); });
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.ap2-stat [data-count]').forEach(el => {
+    const end = +el.dataset.count; if (!end) return; const t0 = performance.now();
+    (function f(t) { const p = Math.min(1, (t - t0) / 800); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); })(t0);
+  });
 
   // side booking form: type to narrow the patient list
   const pf = document.getElementById('pf'), ps = document.getElementById('patient');
@@ -298,10 +299,10 @@
   });
 
   const qs = new URLSearchParams(location.search);
-  if (qs.get('doc')) { const b = document.querySelector(`.doc-filter [data-doc="${CSS.escape(qs.get('doc'))}"]`); if (b) b.click(); }
+  if (qs.get('doc')) { const b = document.querySelector(`.doc-filter button[data-doc="${CSS.escape(qs.get('doc'))}"]`); if (b) b.click(); }
   if (qs.get('slot')) { const s = document.querySelector(`[data-slot="${CSS.escape(qs.get('slot'))}"]`); if (s) { s.scrollIntoView({block: 'center'}); s.click(); } }
-  const nowRow = document.querySelector('.tl-row.now');
-  if (nowRow && {{ 'true' if is_today else 'false' }} && window.innerWidth > 760) nowRow.closest('.tl').scrollTop = nowRow.offsetTop - 120;
+  const nowRow = document.getElementById('nowRow'), sc = document.querySelector('.ap2-scroll');
+  if (nowRow && sc && {{ 'true' if is_today else 'false' }}) sc.scrollTop = Math.max(0, nowRow.offsetTop - 140);
 }
 </script>
 {% endblock %}
