@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head"><div>
   <h1>Chief agent</h1>
-  <p class="sub">One press runs every agent in the order the hospital needs right now. Watch each one work, see what it did, and anything that clashes goes to Needs a person. The Chief agent never approves, pays or signs.</p>
+  <p class="sub">One press runs every agent, each with its own AI adviser, in the order the hospital needs right now. Watch each one work, see what it did, and anything that clashes goes to Needs a person. The Chief agent never approves, pays or signs.</p>
 </div></div>
 
 <div class="ch-stage" id="stage">
@@ -51,6 +51,8 @@
       </ol>
     </section>
     <section class="ch-side">
+      <div class="ch-feed-h">AI brief</div>
+      <div id="brief" class="muted" style="margin-bottom:14px">{{ 'Written after a run from the numbers, never names.' if ai_on else 'AI is off, so no brief. Agents still run on their rules.' }}</div>
       <div class="ch-feed-h">Conflicts</div>
       <div id="conf" class="muted">Shows after a run.</div>
       <div class="ch-rules">
@@ -162,6 +164,11 @@ async function runAll() {
   $('conf').innerHTML = '';
   if (fin.conflicts.length) fin.conflicts.forEach(c => { const d = document.createElement('div'); d.className = 'ch-conf'; d.textContent = c; $('conf').appendChild(d); });
   else $('conf').textContent = 'None found. Agents did not clash.';
+  if (fin.brief) {
+    const bx = $('brief'); bx.className = 'ch-brief'; bx.textContent = '';
+    const p = document.createElement('p'); p.textContent = fin.brief.brief; bx.appendChild(p);
+    if (fin.brief.top.length) { const ol = document.createElement('ol'); fin.brief.top.forEach(x => { const li = document.createElement('li'); li.textContent = x; ol.appendChild(li); }); bx.appendChild(ol); }
+  }
   const b = document.querySelector('[data-k="open_exc"]'); if (b) b.textContent = fin.open_exc;
   $('status').textContent = `Done · ${counts.done} finished, ${counts.flag} need a person${counts.blocked ? ', ' + counts.blocked + ' blocked' : ''}`;
   $('orbSub').textContent = 'Press to run again'; stage.classList.remove('running'); busy = false;

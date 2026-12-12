@@ -4,6 +4,7 @@ Each agent reads what it needs, writes only through db.write() (which enforces
 the permission map), logs every action, and escalates anything unusual to the
 human exceptions queue.
 """
+import re
 import json
 import math
 from datetime import date, datetime, timedelta
@@ -573,26 +574,69 @@ class CommsAgent:
 SURGE_SEND = None   # set by the app: send(chat_id, text, inline_keyboard) on Telegram
 
 
+# ------------------------------------------------------------------ AI advice for the rule-based agents
+
+_PHONE = re.compile(r"\+?\d[\d\s-]{7,}\d")
+
+
+def scrub(con, text):
+    """Remove people's names, phone numbers and record numbers before anything goes to the AI."""
+    text = text or ""
+    names = set()
+    for sql in ("SELECT name FROM patients", "SELECT name FROM staff", "SELECT name FROM amb_requests", "SELECT driver FROM ambulances"):
+        try:
+            names.update(r[0] for r in con.execute(sql) if r[0] and len(r[0]) > 2)
+        except Exception:
+            pass
+    for n in sorted(names, key=len, reverse=True):
+        if n in text:
+            text = text.replace(n, "[person]")
+    text = _PHONE.sub("[phone]", text)
+    return re.sub(r"\b\d{6,}\b", "[number]", text)
+
+
+def advise_open(con, key, facts=None, limit=8):
+    """Add an AI note to this agent's open Needs-a-person items that have none yet. Returns how many got one."""
+    if not ai.enabled():
+        return 0
+    rows = con.execute("SELECT id, kind, summary, detail FROM exceptions WHERE agent=? AND status='open' AND (ai_note IS NULL OR ai_note='') "
+                       "ORDER BY id DESC LIMIT ?", (key, limit)).fetchall()
+    cases = [{"id": r["id"], "kind": r["kind"], "summary": scrub(con, r["summary"]), "detail": scrub(con, r["detail"])[:400]} for r in rows]
+    notes = ai.adviser_notes(key, cases, facts or {})
+    for eid, note in notes.items():
+        if any(c["id"] == eid for c in cases):
+            db.ai_note(con, key, eid, note)
+    return len(notes)
+
+
+def _with_ai(msg, n):
+    return msg + (f", AI advice on {n} items" if n else "")
+
+
 class SurgeAgent:
     key = "surge"
     name = "Surge Radar"
     summary = "Predicts department pressure from visits, last year's curve, weather and season; warns doctors and proposes a playbook"
-    ai_role = None
+    ai_role = "Reads each pressure alert and stock or bed warning and says what to prepare first. Rules still make every forecast"
 
     def run(self, con):
         import surge
-        return surge.run(con, send=SURGE_SEND)
+        msg = surge.run(con, send=SURGE_SEND)
+        return _with_ai(msg, advise_open(con, self.key, {"free_beds": con.execute("SELECT COUNT(*) FROM beds WHERE status='available'").fetchone()[0]}))
 
 
 class AmbulanceAgent:
     key = "ambulance"
     name = "Ambulance"
     summary = "Suggests the nearest free ambulance, tells the driver, the patient and the emergency team, and chases anything left waiting"
-    ai_role = None
+    ai_role = "Reads requests left waiting and suggests what the dispatcher should do first. Rules still pick the nearest ambulance"
 
     def run(self, con):
         import ambulance
-        return ambulance.check(con)
+        msg = ambulance.check(con)
+        f = {"free_ambulances": con.execute("SELECT COUNT(*) FROM ambulances WHERE status='available'").fetchone()[0],
+             "open_requests": con.execute("SELECT COUNT(*) FROM amb_requests WHERE status NOT IN ('closed','cancelled','arrived')").fetchone()[0]}
+        return _with_ai(msg, advise_open(con, self.key, f))
 
 
 CURRENT_ROLE = None   # set by the app: the signed-in person's role, for the few decisions only one role may make
@@ -604,35 +648,42 @@ class FollowUpAgent:
     key = "followup"
     name = "Follow-up care"
     summary = "Reminds patients of the medicines staff entered, when a course runs out, the follow-up visit and bills due; flags what the pharmacy will need"
-    ai_role = None   # no AI here: every reminder comes from what a clinician or the billing desk entered
+    ai_role = "Reads missed follow-ups, overdue bills and refill demand and suggests who to call first. Reminders still come only from what staff entered"
 
     def run(self, con):
         import followup
         c = followup.run(con, send=FOLLOW_SEND, base=(FOLLOW_BASE() if FOLLOW_BASE else ""))
-        return (f"{c['dose']} dose reminders, {c['low']} running-out alerts, {c['visit']} visit reminders, {c['pay']} payment reminders"
-                + (f", {c['flag']} items for a person" if c["flag"] else ""))
+        msg = (f"{c['dose']} dose reminders, {c['low']} running-out alerts, {c['visit']} visit reminders, {c['pay']} payment reminders"
+               + (f", {c['flag']} items for a person" if c["flag"] else ""))
+        return _with_ai(msg, advise_open(con, self.key))
 
 
 class PayrollAgent:
     key = "payroll"
     name = "Payroll"
     summary = "Builds last month's pay draft from the roster and leave, then asks a person to approve it. Never pays or changes a salary"
-    ai_role = None
+    ai_role = "Compares the draft with last month, overtime and leave, and points out anything to check before approving. Never approves"
 
     def run(self, con):
         import payroll
-        return payroll.check(con)
+        msg = payroll.check(con)
+        runs = con.execute("SELECT id, month, total_net, status FROM pay_runs ORDER BY month DESC LIMIT 2").fetchall()
+        f = {"runs": [{"month": r["month"], "total_net": r["total_net"], "status": r["status"]} for r in runs]}
+        if runs:
+            f.update(dict(con.execute("SELECT COUNT(*) employees, ROUND(SUM(ot_hours)) overtime_hours, SUM(ot_hours > 40) over_40h_overtime, "
+                                      "SUM(leave_days) leave_days, ROUND(SUM(leave_cut)) leave_cut FROM pay_lines WHERE run_id=?", (runs[0]["id"],)).fetchone()))
+        return _with_ai(msg, advise_open(con, self.key, f))
 
 
 class AgreementsAgent:
     key = "agreements"
     name = "Agreements"
     summary = "Warns when an MOU is about to end or the other side has not signed. Never signs or edits an agreement"
-    ai_role = None
+    ai_role = "Reads agreements ending or waiting for a signature and says which to act on first. Never signs or edits"
 
     def run(self, con):
         import mou
-        return mou.check(con)
+        return _with_ai(mou.check(con), advise_open(con, self.key))
 
 
 AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent(),

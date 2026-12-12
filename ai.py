@@ -295,3 +295,50 @@ def parse_voice(text, prev=None, page=None):
     if not out or "command" not in out:
         return None
     return {"command": str(out["command"]), "args": out.get("args") or {}, "lang": "bn" if out.get("lang") == "bn" else "en"}
+
+
+# ------------------------------------------------------------------ 5. advisers for the rule-based agents
+# Surge, Ambulance, Follow-up, Payroll and Agreements keep exact rules for every action. The AI only reads the
+# items they queued for a person (names, phone numbers and record numbers removed first) and adds one short
+# note on what to do first. Nothing it says changes a record.
+
+ADVISER_PROMPT = """You help hospital admin staff in Bangladesh. Role: {role}
+You get items an automatic agent queued for a person, with names, phones and record numbers removed, plus a few facts.
+For each item write ONE practical sentence (max 30 words): what to check or do first, and why it matters now.
+Use only the facts given. Never give medical advice, never judge how sick anyone is, never invent numbers.
+Reply as JSON: {{"items": [{{"id": <item id>, "note": "..."}}]}}"""
+
+ROLES = {
+    "surge": "you advise the emergency and outpatient lead on department pressure forecasts, beds, staff and stock to prepare",
+    "ambulance": "you advise the ambulance dispatcher on requests waiting for a vehicle and on drivers who have not answered",
+    "followup": "you advise the follow-up desk on patients who missed booking a visit, bills overdue, and pharmacy refill demand",
+    "payroll": "you advise the hospital administrator reviewing a monthly payroll draft: compare with last month, overtime and leave",
+    "agreements": "you advise the administrator on MOUs that are ending soon or still waiting for the other side to sign",
+}
+
+
+def adviser_notes(agent, cases, facts):
+    if not cases or agent not in ROLES:
+        return {}
+    out = _chat(ADVISER_PROMPT.format(role=ROLES[agent]), json.dumps({"facts": facts, "items": cases}, ensure_ascii=False), max_tokens=500)
+    res = {}
+    for x in (out or {}).get("items", []) if isinstance(out, dict) else []:
+        try:
+            if str(x.get("note", "")).strip():
+                res[int(x["id"])] = str(x["note"]).strip()[:300]
+        except (TypeError, KeyError, ValueError):
+            pass
+    return res
+
+
+CHIEF_PROMPT = """You are the coordinator of a hospital's admin agents in Bangladesh. You get the hospital's numbers before the run
+and what each agent did. Write a brief for the duty manager: 2 short sentences on how the hospital stands, then the 3 most
+important things for a person to do now, most urgent first, each max 15 words. Admin only, never medical advice, use only the facts.
+Reply as JSON: {"brief": "...", "top": ["...", "...", "..."]}"""
+
+
+def chief_brief(facts):
+    out = _chat(CHIEF_PROMPT, json.dumps(facts, ensure_ascii=False), max_tokens=350)
+    if not out or not out.get("brief"):
+        return None
+    return {"brief": str(out["brief"]).strip()[:500], "top": [str(t).strip()[:160] for t in (out.get("top") or [])][:3]}

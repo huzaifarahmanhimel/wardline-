@@ -2928,7 +2928,7 @@ def chief_page():
     con = db.connect()
     p = chief.plan(con, AGENTS)
     con.close()
-    return render_template("chief.html", plan=p, snap=p["snapshot"], groups=chief.GROUPS,
+    return render_template("chief.html", plan=p, snap=p["snapshot"], groups=chief.GROUPS, ai_on=ai.enabled(),
                            names={k: a.name for k, a in AGENTS.items()})
 
 
@@ -2962,11 +2962,18 @@ def chief_finish():
     import chief
     con = db.connect()
     found = chief.conflicts(con, actor())
-    chief.log_run(con, actor(), session.pop("chief_done", []), found)
+    done = session.pop("chief_done", [])
+    chief.log_run(con, actor(), done, found)
     session.pop("chief_run", None)
     n = con.execute("SELECT COUNT(*) FROM exceptions WHERE status='open'").fetchone()[0]
+    brief = None
+    if ai.enabled():
+        brief = ai.chief_brief({"hospital": chief.snapshot(con), "conflicts": [_agents.scrub(con, c) for c in found],
+                                "agents": [{"agent": AGENTS[d["key"]].name, "result": d["status"],
+                                            "said": _agents.scrub(con, d["msg"])[:200],
+                                            "needs_a_person": [_agents.scrub(con, f) for f in d.get("flags", [])]} for d in done]})
     con.close()
-    return jsonify({"conflicts": found, "open_exc": n})
+    return jsonify({"conflicts": found, "open_exc": n, "brief": brief})
 
 
 @app.post("/agents/<key>/run")
