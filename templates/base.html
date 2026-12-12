@@ -32,13 +32,11 @@
       <a href="{{ url_for('packages') }}" class="{{ 'on' if here == 'packages' }}">{{ ui.icon('package') }}<span class="lbl">Billing packages</span></a>
       <a href="{{ url_for('messages') }}" class="{{ 'on' if here == 'messages' }}">{{ ui.icon('message') }}<span class="lbl">Patient messages</span></a>
     </nav>
-    {% if can_pay or can_agr %}
     <div class="nav-label">Administration</div>
     <nav class="nav">
-      {% if can_pay %}<a href="{{ url_for('payroll_page') }}" class="{{ 'on' if here in ('payroll_page', 'payroll_run') }}">{{ ui.icon('users') }}<span class="lbl">People and payroll</span></a>{% endif %}
-      {% if can_agr %}<a href="{{ url_for('agr_list') }}" class="{{ 'on' if here in ('agr_list', 'agr_view', 'agr_new') }}">{{ ui.icon('file') }}<span class="lbl">Agreements</span></a>{% endif %}
+      <a href="{{ url_for('payroll_page') }}" class="{{ 'on' if here in ('payroll_page', 'payroll_run') }}{{ ' locked' if not can_pay }}">{{ ui.icon('users') }}<span class="lbl">People and payroll</span>{% if not can_pay %}<span class="lock">Admin</span>{% endif %}</a>
+      <a href="{{ url_for('agr_list') }}" class="{{ 'on' if here in ('agr_list', 'agr_view', 'agr_new') }}{{ ' locked' if not can_agr }}">{{ ui.icon('file') }}<span class="lbl">Agreements</span>{% if not can_agr %}<span class="lock">Admin</span>{% endif %}</a>
     </nav>
-    {% endif %}
     <div class="nav-label">Oversight</div>
     <nav class="nav">
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
@@ -50,7 +48,7 @@
     {% if user %}
     <div class="me">
       <span class="av">{{ user.name|initials }}</span>
-      <div class="me-text"><div class="nm">{{ user.name }}</div><div class="muted">{{ user.role }}</div></div>
+      <div class="me-text"><div class="nm">{{ user.name }}</div><form method="post" action="{{ url_for('switch_role') }}"><select name="role" class="role-sw" aria-label="Switch role" onchange="this.form.submit()">{% for r in roles %}<option {{ 'selected' if r == user.role }}>{{ r }}</option>{% endfor %}</select></form></div>
       <form method="post" action="{{ url_for('logout') }}"><button class="btn small quiet" title="Sign out">Sign out</button></form>
     </div>
     {% endif %}

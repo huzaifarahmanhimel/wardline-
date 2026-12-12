@@ -60,6 +60,19 @@ def login():
     return render_template("login.html", roles=ROLES, error=error, next=request.args.get("next", ""))
 
 
+@app.post("/role")
+def switch_role():
+    """Demo mode: change role without signing out, so every section can be shown."""
+    user = session.get("user")
+    role = request.form.get("role")
+    if user and role in ROLES and role != user["role"]:
+        con = db.connect()
+        db.log(con, actor(), "switched role", "session", None, f"{user['name']}: {user['role']} to {role}")
+        con.commit(); con.close()
+        session["user"] = {**user, "role": role}
+    return redirect(request.referrer or url_for("overview"))
+
+
 @app.post("/logout")
 def logout():
     if session.get("user"):
@@ -81,7 +94,8 @@ def _admin_gate():
     if not user:
         return None
     if (ep.startswith("payroll") and user["role"] not in PAY_ROLES) or (ep.startswith("agr_") and user["role"] not in AGR_ROLES):
-        flash("That section is not open to your role")
+        need = "Admin" if ep.startswith("payroll") else "Admin or Billing"
+        flash(f"This section is for the {need} role. You are signed in as {user['role']}. Switch role at the bottom of the sidebar.")
         return redirect(url_for("overview"))
     return None
 
@@ -174,7 +188,7 @@ def _globals():
     con.close()
     return {"open_exceptions": open_exc, "nav_amb": nav_amb, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
             "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user"),
-            "can_pay": (session.get("user") or {}).get("role") in PAY_ROLES, "can_agr": (session.get("user") or {}).get("role") in AGR_ROLES}
+            "can_pay": (session.get("user") or {}).get("role") in PAY_ROLES, "can_agr": (session.get("user") or {}).get("role") in AGR_ROLES, "roles": ROLES}
 
 
 def back(default="overview"):
