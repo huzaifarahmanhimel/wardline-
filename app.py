@@ -1254,8 +1254,11 @@ def beds():
     totals["beds"] = sum(len(w["beds"]) for w in board)
     totals["waiting"] = len(requests_)
     totals["tonight"] = totals["free"] + totals["due"] + totals["cleaning"] - totals["waiting"]
+    cleaning = [b.get("mins") or 0 for w in board for b in w["beds"] if b["status"] == "cleaning"]
+    totals["clean_longest"] = max(cleaning) if cleaning else 0
+    going = [dict(b, wname=w["ward"]["name"]) for w in board for b in w["beds"] if b.get("due")]
     return render_template("beds.html", board=board, requests=requests_, wards=wards, patients=patients,
-                           free_beds=free_beds, totals=totals)
+                           free_beds=free_beds, totals=totals, going=going, now_t=now())
 
 
 @app.post("/beds/assign")
