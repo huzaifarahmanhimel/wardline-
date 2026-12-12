@@ -4,46 +4,74 @@
 <div class="page-head">
   <div>
     <h1>Patients</h1>
-    <p class="sub">Every patient's profile: where they are now, what they owe, and when their cover runs out. Tap a row to open the profile.</p>
+    <p class="sub">Where each patient is now, what they owe and when their cover ends. Open a row for the full profile.</p>
   </div>
-  <form class="search" method="get" role="search">
+  <form class="search pl-search" method="get" role="search">
     {{ ui.icon('search') }}
     <input type="hidden" name="view" value="{{ view }}">
-    <input name="q" value="{{ q }}" placeholder="Name, record, phone or district" aria-label="Search patients">
+    <input name="q" id="plq" value="{{ q }}" placeholder="Name, record, phone or district" aria-label="Search patients" autocomplete="off">
+    <kbd class="pl-kbd" aria-hidden="true">/</kbd>
   </form>
 </div>
 
-<div class="tabs filter-tabs">
-  {% for key, label in [('all', 'All'), ('admitted', 'Admitted'), ('due', 'Balance due'), ('cover', 'Cover expiring or expired')] %}
-  <a href="{{ url_for('patients', view=key, q=q or None) }}" class="{{ 'on' if view == key }}">{{ label }} <span class="mono muted">{{ counts[key] }}</span></a>
-  {% endfor %}
+<div class="pl-bar">
+  <div class="tabs filter-tabs pl-tabs">
+    {% for key, label in [('all', 'All'), ('admitted', 'Admitted'), ('due', 'Balance due'), ('cover', 'Cover ending')] %}
+    <a href="{{ url_for('patients', view=key, q=q or None) }}" class="{{ 'on' if view == key }}">{{ label }} <span class="mono muted">{{ counts[key] }}</span></a>
+    {% endfor %}
+  </div>
+  <span class="mono muted pl-count" id="plCount" aria-live="polite">{{ rows|length }} shown</span>
 </div>
 
-<section class="card">
+<section class="card pl-card">
   {% if rows %}
-  <div class="plist">
-    {% for r in rows %}
-    <a class="prow" href="{{ url_for('patient', pid=r.id) }}">
-      <span class="av {{ 'av-f' if r.gender == 'Female' else '' }}">{{ r.name|initials }}</span>
-      <div class="pr-main">
-        <div class="pr-name">{{ r.name }} {{ ui.band(r.mrn) }}</div>
-        {% set born = r.dob|todate %}
-        <div class="pr-sub">{{ [r.gender, ((today - born).days // 365) if born else None, r.district, r.payer]|select|join(' · ') }}{% if not born and not r.gender %}<span class="pr-new">Details pending</span>{% endif %}</div>
-      </div>
-      <div class="pr-state">
-        {% if r.bed %}<span class="chip chip-admitted"><span class="dot"></span>Bed {{ r.bed }}</span>
-        {% elif r.next_visit %}<span class="chip chip-visit"><span class="dot"></span>{{ r.next_visit|dt('%a %d %b, %H:%M') }}</span>
-        {% else %}<span class="chip"><span class="dot"></span>No upcoming visit</span>{% endif %}
-      </div>
-      <div class="pr-flags">
-        {% if r.cover_days is not none and r.cover_days < 0 %}<span class="status"><span class="dot bad"></span>Cover expired</span>
-        {% elif r.cover_days is not none and r.cover_days <= 30 %}<span class="status"><span class="dot warn"></span>Cover ends in {{ r.cover_days }}d</span>{% endif %}
-        {% if not r.emergency_phone %}<span class="status"><span class="dot warn"></span>No emergency contact</span>{% endif %}
-      </div>
-      <div class="pr-money mono {{ 'neg' if r.balance > 0 }}">{{ r.balance|money if r.balance > 0 else '' }}</div>
+  <div class="pl-head" aria-hidden="true"><span>Patient</span><span>Now</span><span>Cover</span><span class="r">Balance</span><span></span></div>
+  <div class="pl-list" id="plList">
+    {% for r in rows %}{% set born = r.dob|todate %}
+    <a class="pl-row" href="{{ url_for('patient', pid=r.id) }}" style="--i:{{ loop.index0 if loop.index0 < 14 else 14 }}"
+       data-s="{{ [r.name, r.mrn, r.phone, r.district, r.payer]|select|join(' ')|lower }}">
+      <span class="pl-who">
+        <span class="pl-av">{{ r.name|initials }}</span>
+        <span class="pl-txt">
+          <span class="pl-nm">{{ r.name }}<span class="pl-mrn mono">{{ r.mrn }}</span></span>
+          <span class="pl-sub">{{ [r.gender, (((today - born).days // 365) ~ ' yrs') if born else None, r.district]|select|join(' · ') }}{% if not born and not r.gender %}Details pending{% endif %}
+            {% if not r.emergency_phone %}<span class="pl-warn">· No emergency contact</span>{% endif %}</span>
+        </span>
+      </span>
+      <span class="pl-now">
+        {% if r.bed %}<span class="pl-st in"><i></i>Bed {{ r.bed }}</span>
+        {% elif r.next_visit %}<span class="pl-st visit"><i></i>{{ r.next_visit|dt('%a %d %b, %H:%M') }}</span>
+        {% else %}<span class="pl-st"><i></i>No visit booked</span>{% endif %}
+      </span>
+      <span class="pl-cover">
+        <span>{{ r.payer or 'Self-pay' }}</span>
+        {% if r.cover_days is not none and r.cover_days < 0 %}<small class="neg">Expired</small>
+        {% elif r.cover_days is not none and r.cover_days <= 30 %}<small class="warn-t">Ends in {{ r.cover_days }} d</small>{% endif %}
+      </span>
+      <span class="pl-bal mono {{ 'neg' if r.balance > 0 }}">{{ r.balance|money if r.balance > 0 else '–' }}</span>
+      <span class="pl-go">{{ ui.icon('right') }}</span>
     </a>
     {% endfor %}
   </div>
+  <div class="empty" id="plNone" hidden>No patient matches "<span id="plNoneQ"></span>". Try a record number or phone.</div>
   {% else %}<div class="empty">No patient matches this filter{% if q %} and "{{ q }}"{% endif %}</div>{% endif %}
 </section>
+
+<script>
+{
+  const q = document.getElementById('plq'), rows = [...document.querySelectorAll('.pl-row')], cnt = document.getElementById('plCount');
+  const none = document.getElementById('plNone'), noneQ = document.getElementById('plNoneQ');
+  function filter() {
+    const t = q.value.trim().toLowerCase(); let n = 0;
+    rows.forEach(r => { const ok = !t || r.dataset.s.includes(t); r.hidden = !ok; if (ok) n++; });
+    if (cnt) cnt.textContent = n + ' shown';
+    if (none) { none.hidden = n > 0 || !rows.length; noneQ.textContent = q.value.trim(); }
+  }
+  q.addEventListener('input', filter);
+  document.addEventListener('keydown', e => {
+    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); q.select(); }
+    if (e.key === 'Escape' && document.activeElement === q) { q.value = ''; filter(); q.blur(); }
+  });
+}
+</script>
 {% endblock %}
