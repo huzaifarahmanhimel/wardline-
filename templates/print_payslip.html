@@ -1,0 +1,28 @@
+{% extends "print_base.html" %}
+{% block title %}Payslip {{ l.name }} {{ label }}{% endblock %}
+{% block back %}{{ url_for('payroll_run', rid=l.run_id) }}{% endblock %}
+{% block doc %}
+<div class="t">PAYSLIP</div>
+<div class="n">{{ label }}</div>
+<div class="n">{{ 'Paid ' ~ l.paid_at[:10] if l.paid_at else ('Not yet paid' if l.status != 'paid' else '') }}</div>
+{% endblock %}
+{% block body %}
+<div class="grid2">
+  <div class="box"><div class="lbl">Employee</div><div><strong>{{ l.name }}</strong></div><div>{{ l.role }}</div></div>
+  <div class="box"><div class="lbl">Shifts worked</div><div class="mono">{{ l.shifts if l.shifts else 'Fixed monthly salary' }}</div>
+    {% if l.leave_days %}<div class="lbl" style="margin-top:8px">Leave days</div><div class="mono">{{ l.leave_days }}</div>{% endif %}</div>
+</div>
+<table>
+  <tr><th>Earnings</th><th class="num">Amount</th></tr>
+  <tr><td>Base salary</td><td class="num">{{ l.base|money }}</td></tr>
+  <tr><td>Allowances</td><td class="num">{{ l.allowance|money }}</td></tr>
+  {% if l.ot_pay %}<tr><td>Overtime, {{ l.ot_hours|int }} hours at {{ R.ot_mult }} times</td><td class="num">{{ l.ot_pay|money }}</td></tr>{% endif %}
+  <tr class="grp"><td><b>Gross pay</b></td><td class="num"><b>{{ l.gross|money }}</b></td></tr>
+  <tr><th>Deductions</th><th></th></tr>
+  {% if l.leave_cut %}<tr><td>Unpaid leave</td><td class="num">-{{ l.leave_cut|money }}</td></tr>{% endif %}
+  {% if l.deduct %}<tr><td>Monthly deductions</td><td class="num">-{{ l.deduct|money }}</td></tr>{% endif %}
+  {% if not l.leave_cut and not l.deduct %}<tr><td class="code">None</td><td></td></tr>{% endif %}
+</table>
+<div class="totals"><div class="grand"><span>Net pay</span><span class="num">{{ l.net|money }}</span></div></div>
+<div class="sign"><div>Employee signature</div><div>Authorised by</div></div>
+{% endblock %}

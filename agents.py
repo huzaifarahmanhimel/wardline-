@@ -595,6 +595,7 @@ class AmbulanceAgent:
         return ambulance.check(con)
 
 
+CURRENT_ROLE = None   # set by the app: the signed-in person's role, for the few decisions only one role may make
 FOLLOW_SEND = None   # set by the app: send(chat_id, text, inline_keyboard) on Telegram
 FOLLOW_BASE = None   # set by the app: the public web address patients can open
 
@@ -612,8 +613,30 @@ class FollowUpAgent:
                 + (f", {c['flag']} items for a person" if c["flag"] else ""))
 
 
+class PayrollAgent:
+    key = "payroll"
+    name = "Payroll"
+    summary = "Builds last month's pay draft from the roster and leave, then asks a person to approve it. Never pays or changes a salary"
+    ai_role = None
+
+    def run(self, con):
+        import payroll
+        return payroll.check(con)
+
+
+class AgreementsAgent:
+    key = "agreements"
+    name = "Agreements"
+    summary = "Warns when an MOU is about to end or the other side has not signed. Never signs or edits an agreement"
+    ai_role = None
+
+    def run(self, con):
+        import mou
+        return mou.check(con)
+
+
 AGENTS = {a.key: a for a in (SchedulingAgent(), BedAgent(), StaffingAgent(), InventoryAgent(), BillingAgent(), CommsAgent(), SurgeAgent(),
-                             AmbulanceAgent(), FollowUpAgent())}
+                             AmbulanceAgent(), FollowUpAgent(), PayrollAgent(), AgreementsAgent())}
 
 
 # ------------------------------------------------------------------ human actions
@@ -647,6 +670,16 @@ def resolve(con, exc_id, decision, actor="staff"):
     if t == "po":
         db.write(con, actor, "UPDATE purchase_orders SET status=? WHERE id=?",
                  ("ordered" if decision == "approve" else "rejected", action["po_id"]))
+    elif t == "payroll":
+        import payroll
+        if CURRENT_ROLE and CURRENT_ROLE() != "Admin":
+            return "Only the Admin role can decide payroll"
+        if decision == "approve" and not payroll.approve(con, actor, action["run_id"]):
+            return "That payroll was already approved"
+        db.write(con, actor, "UPDATE exceptions SET status=?, resolved_by=?, resolved_at=? WHERE id=?",
+                 ("approved" if decision == "approve" else "rejected", actor, iso(now()), exc_id))
+        log(con, actor, "approved" if decision == "approve" else "rejected", "exceptions", exc_id, e["summary"])
+        return "Payroll approved. Pay the salaries, then mark it paid on the Payroll page" if decision == "approve" else "Left as a draft. Fix it on the Payroll page"
     elif t == "surge_stock" and decision == "approve":
         made = []
         for iid in action.get("items", []):

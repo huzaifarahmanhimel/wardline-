@@ -1,0 +1,37 @@
+{% extends "patient/base.html" %}
+{% block title %}Sign agreement{% endblock %}
+{% block content %}
+{% if not a %}
+<section class="pub-card"><h1>Link not found</h1><p>Check the link you were sent, or call the hospital: <b>{{ hospital.phone }}</b></p></section>
+{% else %}
+<section class="pub-card">
+  <h1>{{ a.title }}</h1>
+  <p class="pub-small" style="margin-top:0">{{ hospital.name }} and {{ a.party }}{% if a.start_on %} · {{ a.start_on|dt('%d %b %Y') }} to {{ a.end_on|dt('%d %b %Y') }}{% endif %}</p>
+  <div class="sgn-text">{{ a.body }}</div>
+</section>
+{% if done or a.state == 'signed' %}
+<section class="pub-card"><p class="pub-ok" role="status">{{ 'Thank you. Your signature is recorded.' if done else 'This agreement is already signed by both sides.' }}</p>
+  {% if a.party_sig %}<p>Signed by <b>{{ a.party_sig.name }}</b>, {{ a.party_sig.title }}, on {{ a.party_sig.ts|dt('%d %b %Y, %H:%M') }}.</p>{% endif %}
+  <p class="pub-small">Ask {{ hospital.name }} on {{ hospital.phone }} for a printed copy.</p></section>
+{% elif a.state in ('cancelled', 'expired') or not a.hospital_sig %}
+<section class="pub-card"><p>{{ 'This agreement was cancelled.' if a.state == 'cancelled' else 'This agreement has expired.' if a.state == 'expired' else 'The hospital has not signed yet, so it is not ready for you.' }} Call {{ hospital.phone }} if you have a question.</p></section>
+{% else %}
+<section class="pub-card">
+  <p class="pub-small" style="margin-top:0">{{ a.hospital_sig.name }}, {{ a.hospital_sig.title }}, signed for the hospital on {{ a.hospital_sig.ts|dt('%d %b %Y') }}.</p>
+  {% if err %}<p class="pub-err" role="alert">{{ err }}</p>{% endif %}
+  <form method="post" class="pub-fields">
+    <label>Your full name<input name="name" required maxlength="80" autocomplete="name"></label>
+    <label>Your position<input name="title" required maxlength="80" placeholder="e.g. Managing Director"></label>
+    <div class="wide sigpad sgn-pad">
+      <div class="sig-tabs"><button type="button" class="sig-tab on" data-mode="drawn">Draw</button><button type="button" class="sig-tab" data-mode="typed">Type</button><button type="button" class="sig-clear">Clear</button></div>
+      <canvas aria-label="Signature pad"></canvas><div class="sig-typed">Your name</div>
+    </div>
+    <input type="hidden" name="method" value="drawn"><input type="hidden" name="sig">
+    <label class="wide" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="agree" value="1" style="width:auto;margin-top:4px"> I have read this agreement and I am authorised to sign it for {{ a.party }}.</label>
+    <button class="pub-btn big wide">Sign agreement</button>
+  </form>
+  <script src="{{ url_for('static', filename='sign.js') }}" defer></script>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

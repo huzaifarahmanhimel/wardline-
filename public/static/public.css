@@ -275,3 +275,15 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
 .me-list form { margin: 0; }
 .me-list .pub-btn.ghost { height: 38px; padding: 0 14px; }
 @media (max-width: 480px) { .me-time { min-width: 76px; font-size: 14px; } }
+
+/* signing page */
+.sgn-text { white-space: pre-wrap; line-height: 1.65; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; max-height: 360px; overflow: auto; }
+.sgn-pad { display: grid; gap: 8px; margin: 12px 0; }
+.sgn-pad canvas { width: 100%; height: 150px; background: #fff; border: 1px solid var(--line); border-radius: 12px; touch-action: none; }
+.sgn-pad .sig-typed { display: none; height: 150px; background: #fff; border: 1px solid var(--line); border-radius: 12px; align-items: center; justify-content: center; font: italic 40px/1 "Brush Script MT", "Segoe Script", cursive; color: #111; }
+.sgn-pad.typing canvas { display: none; }
+.sgn-pad.typing .sig-typed { display: flex; }
+.sgn-pad .sig-tabs { display: flex; gap: 8px; align-items: center; }
+.sgn-pad .sig-tab { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
+.sgn-pad .sig-tab.on { border-color: var(--accent); color: var(--accent); }
+.sgn-pad .sig-clear { margin-left: auto; font: inherit; font-size: 14px; background: transparent; border: 0; color: var(--muted); cursor: pointer; }

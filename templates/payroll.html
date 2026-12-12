@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}People and payroll{% endblock %}
+{% block top_actions %}<form method="post" action="{{ url_for('payroll_prepare') }}" style="display:inline-flex;gap:8px"><select name="month" aria-label="Month">{% for m in months %}<option value="{{ m }}" {{ 'selected' if m == last }}>{{ m }}</option>{% endfor %}</select><button class="btn go">Prepare payroll</button></form>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>People and payroll</h1>
+  <p class="sub">Salaries for every employee, a monthly draft built from the roster and leave, and payslips. Only the Admin role can open this page. The draft needs a person's approval, and Wardline never pays anyone: you pay by your own bank or cash process, then mark it paid here. Figures are demo values.</p>
+</div></div>
+
+<div class="stats">
+  <div class="card stat lead"><div class="label">Employees</div><div class="figure num">{{ st.employees }}</div><div class="note">on payroll</div></div>
+  <div class="card stat"><div class="label">Monthly base and allowances</div><div class="figure num">{{ st.monthly|money }}</div><div class="note">before overtime and cuts</div></div>
+  <div class="card stat"><div class="label">Last run</div><div class="figure num">{{ st.last.month if st.last else '–' }}</div><div class="note">{{ st.last.status if st.last else 'none yet' }}</div></div>
+  <div class="card stat"><div class="label">Last net total</div><div class="figure num">{{ st.last.total_net|money if st.last else '–' }}</div><div class="note">after cuts and deductions</div></div>
+</div>
+
+<div class="split">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Monthly runs</h2><span class="mono muted">{{ runs|length }}</span></div>
+      {% if not runs %}<p class="muted fu-pad">No run yet. Pick a month at the top and press Prepare payroll.</p>{% endif %}
+      <ul class="fu-list">
+        {% for r in runs %}
+        <li><div><a class="go-link" href="{{ url_for('payroll_run', rid=r.id) }}">{{ r.month }}</a><span class="muted">{{ 'Paid ' ~ r.paid_at[:10] if r.paid_at else ('Approved by ' ~ r.approved_by.replace('staff:','') if r.approved_by else 'Draft') }}</span></div>
+          <div class="fu-right"><b class="mono">{{ r.total_net|money }}</b><span class="pill {{ 'ok' if r.status == 'paid' else 'warn' if r.status == 'draft' }}">{{ r.status }}</span></div></li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Overtime and leave rules</h2></div>
+      <form class="adm-form" method="post" action="{{ url_for('payroll_rules') }}">
+        <label>Normal shifts a month<input type="number" name="std" min="1" max="31" value="{{ R.std_shifts }}"></label>
+        <label>Hours in a shift<input type="number" name="hours" min="1" max="24" value="{{ R.shift_hours }}"></label>
+        <label>Overtime pay multiple<input type="number" step="0.1" name="mult" min="1" max="3" value="{{ R.ot_mult }}"></label>
+        <label>Paid leave days a month<input type="number" name="leave" min="0" max="10" value="{{ R.paid_leave }}"></label>
+        <button class="btn">Save rules</button>
+      </form>
+      <p class="muted fu-pad" style="padding-top:0">Shifts beyond the normal number are overtime at the multiple above. Leave days beyond the paid days are cut at one thirtieth of base per day. Set these to your own policy.</p>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Add an employee</h2></div>
+      <form class="adm-form" method="post" action="{{ url_for('payroll_add') }}">
+        <label>Name<input name="name" required maxlength="60"></label>
+        <label>Role<input name="role" placeholder="e.g. Cleaner" maxlength="40"></label>
+        <label>Monthly base<input type="number" name="base" min="1" required></label>
+        <label>Allowance<input type="number" name="allowance" min="0" value="0"></label>
+        <label>Monthly deduction<input type="number" name="deduct" min="0" value="0"></label>
+        <button class="btn go">Add</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<section class="card" style="margin-top:16px">
+  <div class="card-head"><h2>Employees</h2><span class="mono muted">{{ people|length }}</span></div>
+  <div style="overflow-x:auto">
+  <table class="adm-tbl">
+    <tr><th>Name</th><th>Role</th><th class="num">Base</th><th class="num">Allowance</th><th class="num">Deduction</th><th></th></tr>
+    {% for p in people %}
+    <tr id="p{{ p.id }}" class="{{ 'off' if not p.active }}">
+      <form method="post" action="{{ url_for('payroll_profile', pid=p.id) }}">
+      <td>{{ p.name }}</td><td class="muted">{{ p.role }}</td>
+      <td class="num"><input type="number" name="base" min="0" value="{{ p.base }}" aria-label="Base for {{ p.name }}"></td>
+      <td class="num"><input type="number" name="allowance" min="0" value="{{ p.allowance }}" aria-label="Allowance for {{ p.name }}"></td>
+      <td class="num"><input type="number" name="deduct" min="0" value="{{ p.deduct }}" aria-label="Deduction for {{ p.name }}"></td>
+      <td class="num"><button class="btn small">Save</button>
+      </form>
+      <form method="post" action="{{ url_for('payroll_toggle', pid=p.id) }}" style="display:inline"><button class="btn small quiet">{{ 'Take off payroll' if p.active else 'Put back' }}</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endblock %}

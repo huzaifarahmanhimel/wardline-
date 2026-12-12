@@ -384,3 +384,27 @@ def me_taken(code):
         con.commit()
     con.close()
     return redirect(url_for("public.me", code=code) + "#today")
+
+
+# ------------------------------------------------------------------ signing an agreement from a link
+
+@bp.route("/sign/<token>", methods=["GET", "POST"])
+def sign(token):
+    import mou
+    con = db.connect()
+    mou.ensure(con)
+    a = mou.by_token(con, token)
+    err = done = None
+    if a and request.method == "POST":
+        f = request.form
+        if not f.get("agree"):
+            err = "Tick the box to confirm you have read and agree to the agreement."
+        else:
+            err = mou.sign(con, "party:" + (f.get("name") or "signatory")[:40], a["id"], "party", f.get("name"), f.get("title"), f.get("method"), f.get("sig"),
+                           request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip())
+            if not err:
+                con.commit()
+                done = True
+    d = mou.view(con, con.execute("SELECT * FROM agreements WHERE id=?", (a["id"],)).fetchone()) if a else None
+    con.close()
+    return render_template("patient/sign.html", a=d, err=err, done=done, hospital=A().HOSPITAL, token=token)

@@ -70,6 +70,20 @@ def logout():
     session.clear()
     return redirect(url_for("login"))
 ROLES = ["Front desk", "Nurse manager", "Billing", "Admin"]
+PAY_ROLES = {"Admin"}                 # salaries are for the Admin role only
+AGR_ROLES = {"Admin", "Billing"}      # agreements: Admin and Billing
+
+
+@app.before_request
+def _admin_gate():
+    ep = request.endpoint or ""
+    user = session.get("user")
+    if not user:
+        return None
+    if (ep.startswith("payroll") and user["role"] not in PAY_ROLES) or (ep.startswith("agr_") and user["role"] not in AGR_ROLES):
+        flash("That section is not open to your role")
+        return redirect(url_for("overview"))
+    return None
 
 
 def actor():
@@ -159,7 +173,8 @@ def _globals():
         nav_amb = 0
     con.close()
     return {"open_exceptions": open_exc, "nav_amb": nav_amb, "today": date.today(), "currency": CURRENCY, "agents": AGENTS,
-            "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user")}
+            "ai_status": ai.status(), "on_vercel": db.ON_VERCEL, "user": session.get("user"),
+            "can_pay": (session.get("user") or {}).get("role") in PAY_ROLES, "can_agr": (session.get("user") or {}).get("role") in AGR_ROLES}
 
 
 def back(default="overview"):
@@ -916,6 +931,231 @@ def fu_visit_close(vid):
     con.commit()
     con.close()
     return redirect(url_for("patient", pid=v["patient_id"]) + "#care") if v else redirect(url_for("followups"))
+
+
+# ------------------------------------------------------------------ administration: payroll
+
+def _money_int(v):
+    try:
+        return int(float((v or "0").replace(",", "")))
+    except ValueError:
+        return 0
+
+
+@app.route("/payroll")
+def payroll_page():
+    import payroll
+    con = db.connect()
+    payroll.ensure(con)
+    people = con.execute("SELECT * FROM pay_profiles ORDER BY active DESC, role, name").fetchall()
+    runs = con.execute("SELECT * FROM pay_runs ORDER BY month DESC").fetchall()
+    months, y, m = [], date.today().year, date.today().month
+    for _ in range(4):
+        months.append(f"{y}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    st = payroll.summary(con)
+    R = payroll.rules(con)
+    con.close()
+    return render_template("payroll.html", people=people, runs=runs, months=months, st=st, R=R, last=payroll.last_month())
+
+
+@app.post("/payroll/rules")
+def payroll_rules():
+    import payroll
+    f = request.form
+    con = db.connect()
+    payroll.save_rules(con, actor(), f.get("std", type=int) or 22, f.get("hours", type=int) or 8, f.get("mult", type=float) or 1.5, f.get("leave", type=int) or 0)
+    con.commit()
+    con.close()
+    flash("Pay rules saved. They apply to the next draft")
+    return redirect(url_for("payroll_page"))
+
+
+@app.post("/payroll/employee")
+def payroll_add():
+    import payroll
+    f = request.form
+    con = db.connect()
+    ok = payroll.add_employee(con, actor(), f.get("name"), f.get("role"), _money_int(f.get("base")), _money_int(f.get("allowance")), _money_int(f.get("deduct")))
+    con.commit()
+    con.close()
+    flash("Employee added to payroll" if ok else "Add a name and a monthly base salary")
+    return redirect(url_for("payroll_page"))
+
+
+@app.post("/payroll/profile/<int:pid>")
+def payroll_profile(pid):
+    import payroll
+    f = request.form
+    con = db.connect()
+    payroll.save_profile(con, actor(), pid, _money_int(f.get("base")), _money_int(f.get("allowance")), _money_int(f.get("deduct")))
+    con.commit()
+    con.close()
+    flash("Saved. It applies to the next draft")
+    return redirect(url_for("payroll_page") + f"#p{pid}")
+
+
+@app.post("/payroll/profile/<int:pid>/toggle")
+def payroll_toggle(pid):
+    import payroll
+    con = db.connect()
+    on = payroll.toggle(con, actor(), pid)
+    con.commit()
+    con.close()
+    flash("Back on payroll" if on else "Taken off payroll from the next draft")
+    return redirect(url_for("payroll_page"))
+
+
+@app.post("/payroll/prepare")
+def payroll_prepare():
+    import payroll
+    month = request.form.get("month") or ""
+    con = db.connect()
+    rid = payroll.prepare(con, actor(), month) if re.fullmatch(r"\d{4}-\d{2}", month) else None
+    con.commit()
+    con.close()
+    if not rid:
+        flash("That month is already approved or paid, so it cannot be rebuilt")
+        return redirect(url_for("payroll_page"))
+    return redirect(url_for("payroll_run", rid=rid))
+
+
+@app.route("/payroll/run/<int:rid>")
+def payroll_run(rid):
+    import payroll
+    con = db.connect()
+    run = con.execute("SELECT * FROM pay_runs WHERE id=?", (rid,)).fetchone()
+    if not run:
+        con.close()
+        return redirect(url_for("payroll_page"))
+    lines = con.execute("SELECT * FROM pay_lines WHERE run_id=? ORDER BY role, name", (rid,)).fetchall()
+    tot = {k: sum(l[k] for l in lines) for k in ("base", "allowance", "ot_pay", "leave_cut", "deduct", "gross", "net")}
+    R = payroll.rules(con)
+    con.close()
+    return render_template("payroll_run.html", run=run, lines=lines, tot=tot, R=R, label=datetime.strptime(run["month"], "%Y-%m").strftime("%B %Y"))
+
+
+@app.post("/payroll/run/<int:rid>/<any(approve, paid):step>")
+def payroll_step(rid, step):
+    import payroll
+    con = db.connect()
+    ok = payroll.approve(con, actor(), rid) if step == "approve" else payroll.mark_paid(con, actor(), rid)
+    if ok and step == "approve":
+        for e in con.execute("SELECT * FROM exceptions WHERE kind='payroll_approval' AND status='open'").fetchall():
+            if json.loads(e["action"] or "{}").get("run_id") == rid:
+                db.write(con, actor(), "UPDATE exceptions SET status='approved', resolved_by=?, resolved_at=? WHERE id=?", (actor(), iso(now()), e["id"]))
+    con.commit()
+    con.close()
+    flash(("Approved. Now pay the salaries yourself, then mark it paid" if step == "approve" else "Recorded as paid") if ok else "That step was already done")
+    return redirect(url_for("payroll_run", rid=rid))
+
+
+@app.route("/payroll/slip/<int:lid>")
+def payroll_slip(lid):
+    import payroll
+    con = db.connect()
+    l = con.execute("SELECT l.*, r.month, r.status, r.paid_at FROM pay_lines l JOIN pay_runs r ON r.id=l.run_id WHERE l.id=?", (lid,)).fetchone()
+    R = payroll.rules(con)
+    con.close()
+    if not l:
+        return redirect(url_for("payroll_page"))
+    return render_template("print_payslip.html", l=l, R=R, hospital=HOSPITAL, label=datetime.strptime(l["month"], "%Y-%m").strftime("%B %Y"))
+
+
+# ------------------------------------------------------------------ administration: agreements
+
+@app.route("/agreements")
+def agr_list():
+    import mou
+    con = db.connect()
+    items = mou.listing(con)
+    st = mou.summary(con)
+    con.close()
+    return render_template("agreements.html", items=items, st=st)
+
+
+@app.route("/agreements/new", methods=["GET", "POST"])
+def agr_new():
+    import mou
+    if request.method == "POST":
+        f = request.form
+        con = db.connect()
+        kind = f.get("kind") if f.get("kind") in mou.KINDS else "Other"
+        title, body = (f.get("title") or "").strip(), (f.get("body") or "").strip()
+        if not body:
+            t, body = mou.template(kind, HOSPITAL["name"], f.get("party"), f.get("start"), f.get("end"))
+            title = title or f"{t}: {f.get('party')}"
+        aid = mou.create(con, actor(), title, kind, f.get("party"), f.get("contact"), f.get("start"), f.get("end"), body)
+        con.commit()
+        con.close()
+        if aid:
+            return redirect(url_for("agr_view", aid=aid))
+        flash("Add a title, the other party, the text, and an end date that is after the start")
+    tpl = {k: {"title": v[0], "body": v[1]} for k, v in mou.TEMPLATES.items()}
+    return render_template("agreement_new.html", kinds=mou.KINDS, tpl=tpl, hospital=HOSPITAL["name"], f=request.form)
+
+
+@app.route("/agreements/<int:aid>")
+def agr_view(aid):
+    import mou
+    con = db.connect()
+    a = con.execute("SELECT * FROM agreements WHERE id=?", (aid,)).fetchone()
+    if not a:
+        con.close()
+        return redirect(url_for("agr_list"))
+    d = mou.view(con, a)
+    con.close()
+    return render_template("agreement.html", a=d, link=site_url() + url_for("public.sign", token=a["token"]), me=session.get("user"))
+
+
+@app.post("/agreements/<int:aid>/edit")
+def agr_edit(aid):
+    import mou
+    f = request.form
+    con = db.connect()
+    ok = mou.edit(con, actor(), aid, f.get("title"), f.get("party"), f.get("contact"), f.get("start"), f.get("end"), f.get("body"))
+    con.commit()
+    con.close()
+    flash("Saved" if ok else "Nobody can change the text once someone has signed. Cancel it and make a new one")
+    return redirect(url_for("agr_view", aid=aid))
+
+
+@app.post("/agreements/<int:aid>/sign")
+def agr_sign(aid):
+    import mou
+    f = request.form
+    if not f.get("authorised"):
+        flash("Tick the box to confirm you may sign for the hospital")
+        return redirect(url_for("agr_view", aid=aid))
+    con = db.connect()
+    err = mou.sign(con, actor(), aid, "hospital", f.get("name"), f.get("title"), f.get("method"), f.get("sig"), request.remote_addr or "")
+    con.commit()
+    con.close()
+    flash(err or "Signed for the hospital. Now send the link to the other party")
+    return redirect(url_for("agr_view", aid=aid))
+
+
+@app.post("/agreements/<int:aid>/cancel")
+def agr_cancel(aid):
+    import mou
+    con = db.connect()
+    ok = mou.cancel(con, actor(), aid)
+    con.commit()
+    con.close()
+    flash("Cancelled" if ok else "A signed agreement cannot be cancelled here")
+    return redirect(url_for("agr_view", aid=aid))
+
+
+@app.route("/agreements/<int:aid>/print")
+def agr_print(aid):
+    import mou
+    con = db.connect()
+    a = con.execute("SELECT * FROM agreements WHERE id=?", (aid,)).fetchone()
+    d = mou.view(con, a) if a else None
+    con.close()
+    if not d:
+        return redirect(url_for("agr_list"))
+    return render_template("print_agreement.html", a=d, hospital=HOSPITAL)
 
 
 @app.route("/beds")
@@ -2713,6 +2953,7 @@ import agents as _agents  # noqa: E402
 _agents.SURGE_SEND = lambda chat, text, kb=None: tg_send_kb(chat, text, kb) if tg_token() else None
 _agents.FOLLOW_SEND = lambda chat, text, kb=None: tg_send_kb(chat, text, kb) if tg_token() else None
 _agents.FOLLOW_BASE = lambda: site_url()
+_agents.CURRENT_ROLE = lambda: (session.get("user") or {}).get("role")
 import bot as _bot  # noqa: E402
 _bot.BASE_URL = lambda: site_url()
 

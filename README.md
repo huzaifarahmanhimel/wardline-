@@ -227,3 +227,11 @@ Every write goes through `db.write()`, which checks the permission map and logs 
 - Connect an SMS gateway (messages are queued and marked sent locally)
 - Back up wardline.db, or move to PostgreSQL for multi-user use
 - Change `app.secret_key` and run behind a proper server (gunicorn or waitress)
+
+## Administration
+
+A separate sidebar group, shown by role.
+
+**People and payroll** (Admin only). Every employee has a base, allowance and deduction. Each month the Payroll agent prepares a draft from the shift roster and leave records: overtime above the normal shifts, and unpaid leave beyond the paid days, using rules you can edit on the page. A person approves the draft (Needs a person, or the run page), pays the salaries by their own bank or cash process, then marks it paid. Wardline moves no money and never changes a salary. Payslips print as PDF. Salary figures are demo values.
+
+**Agreements** (Admin and Billing). MOUs and contracts with suppliers, insurers and partners, from simple templates. A person signs for the hospital (draw or type), then copies a link and sends it to the other side, who sign on their phone at `/sign/<token>`. The text locks after the first signature, and each signature stores a SHA-256 fingerprint, time and IP, so later edits show. The Agreements agent only warns about agreements ending within 30 days or waiting for a signature for 3+ days, and marks expired ones. It never signs. This is a simple signature record, not a certified digital signature; have a lawyer review real contracts.

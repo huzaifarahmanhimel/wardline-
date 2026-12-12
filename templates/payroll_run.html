@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Payroll {{ label }}{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('payroll_page') }}">All runs</a>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Payroll for {{ label }}</h1>
+  <p class="sub">Built from the roster and leave for the month and the pay rules ({{ R.std_shifts }} normal shifts, overtime at {{ R.ot_mult }} times, {{ R.paid_leave }} paid leave days). Check it, approve it, pay the salaries yourself, then mark it paid.</p>
+</div></div>
+
+<div class="steps">
+  <span class="st {{ 'done' if run.status != 'draft' else 'on' }}">1 Draft</span>
+  <span class="st {{ 'done' if run.status == 'paid' else 'on' if run.status == 'approved' }}">2 Approved{% if run.approved_by %} by {{ run.approved_by.replace('staff:', '') }}{% endif %}</span>
+  <span class="st {{ 'done' if run.status == 'paid' }}">3 Paid{% if run.paid_at %} on {{ run.paid_at[:10] }}{% endif %}</span>
+</div>
+<div class="row-actions" style="padding:0 20px 16px">
+  {% if run.status == 'draft' %}
+  <form method="post" action="{{ url_for('payroll_prepare') }}"><input type="hidden" name="month" value="{{ run.month }}"><button class="btn">Rebuild from the latest roster</button></form>
+  <form method="post" action="{{ url_for('payroll_step', rid=run.id, step='approve') }}"><button class="btn go">Approve {{ tot.net|money }}</button></form>
+  {% elif run.status == 'approved' %}
+  <form method="post" action="{{ url_for('payroll_step', rid=run.id, step='paid') }}"><button class="btn go">I have paid the salaries</button></form>
+  {% endif %}
+</div>
+
+<section class="card">
+  <div style="overflow-x:auto">
+  <table class="adm-tbl">
+    <tr><th>Employee</th><th class="num">Shifts</th><th class="num">Base</th><th class="num">Allow.</th><th class="num">Overtime</th><th class="num">Leave cut</th><th class="num">Deduct.</th><th class="num">Net pay</th><th></th></tr>
+    {% for l in lines %}
+    <tr><td>{{ l.name }}<div class="muted" style="font-size:12px">{{ l.role }}</div></td>
+      <td class="num mono">{{ l.shifts if l.shifts else '–' }}</td>
+      <td class="num mono">{{ l.base|money }}</td><td class="num mono">{{ l.allowance|money }}</td>
+      <td class="num mono">{{ l.ot_pay|money if l.ot_pay else '–' }}{% if l.ot_hours %}<div class="muted" style="font-size:11px">{{ l.ot_hours|int }} h</div>{% endif %}</td>
+      <td class="num mono">{{ ('-' ~ (l.leave_cut|money)) if l.leave_cut else '–' }}{% if l.leave_days %}<div class="muted" style="font-size:11px">{{ l.leave_days }} days off</div>{% endif %}</td>
+      <td class="num mono">{{ ('-' ~ (l.deduct|money)) if l.deduct else '–' }}</td>
+      <td class="num mono"><b>{{ l.net|money }}</b></td>
+      <td class="num"><a class="btn small" href="{{ url_for('payroll_slip', lid=l.id) }}" target="_blank">Payslip</a></td></tr>
+    {% endfor %}
+    <tr><td><b>Total</b></td><td></td><td class="num mono"><b>{{ tot.base|money }}</b></td><td class="num mono"><b>{{ tot.allowance|money }}</b></td><td class="num mono"><b>{{ tot.ot_pay|money }}</b></td>
+      <td class="num mono"><b>-{{ tot.leave_cut|money }}</b></td><td class="num mono"><b>-{{ tot.deduct|money }}</b></td><td class="num mono"><b>{{ tot.net|money }}</b></td><td></td></tr>
+  </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Agreements{% endblock %}
+{% block top_actions %}<a class="btn go" href="{{ url_for('agr_new') }}">New agreement</a>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>Agreements</h1>
+  <p class="sub">MOUs and contracts with suppliers, insurers and partner hospitals. A person signs for the hospital, then sends the other side a link to sign. Nobody can change the text after a signature. Wardline only warns about dates and missing signatures, it never signs.</p>
+</div></div>
+
+<div class="stats">
+  <div class="card stat lead"><div class="label">Signed and running</div><div class="figure num">{{ st.signed }}</div><div class="note">{{ st.total }} in total</div></div>
+  <div class="card stat"><div class="label">Waiting for the other side</div><div class="figure num" style="{{ 'color:var(--warn)' if st.awaiting }}">{{ st.awaiting }}</div><div class="note">hospital has signed</div></div>
+  <div class="card stat"><div class="label">Ending within 30 days</div><div class="figure num" style="{{ 'color:var(--warn)' if st.expiring }}">{{ st.expiring }}</div><div class="note">renew or let end</div></div>
+  <div class="card stat"><div class="label">Drafts</div><div class="figure num">{{ st.draft }}</div><div class="note">{{ st.expired }} expired</div></div>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>All agreements</h2><span class="mono muted">{{ items|length }}</span></div>
+  {% if not items %}<p class="muted fu-pad">None yet. Press New agreement.</p>{% endif %}
+  <ul class="fu-list">
+    {% for a in items %}
+    <li><div><a class="go-link" href="{{ url_for('agr_view', aid=a.id) }}">{{ a.title }}</a><span class="muted">{{ a.code }} · {{ a.kind }}{% if a.end_on %} · until {{ a.end_on|dt('%d %b %Y') }}{% endif %}</span></div>
+      <div class="fu-right"><span class="pill {{ 'ok' if a.state == 'signed' else 'warn' if a.state in ('awaiting party', 'draft') else 'bad' }}">{{ a.state }}</span>
+        {% if a.state == 'signed' and a.days_left is not none and a.days_left <= 30 %}<span class="muted mono" style="color:var(--warn)">ends in {{ a.days_left }} days</span>{% endif %}</div></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

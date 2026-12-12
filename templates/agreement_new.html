@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}New agreement{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('agr_list') }}">Back</a>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>New agreement</h1>
+  <p class="sub">Pick a type and the starting text appears. Edit it freely now. Once anyone signs, the text is locked. These starting texts are plain templates, so have a lawyer review the final wording.</p>
+</div></div>
+<section class="card">
+  <form class="adm-form" method="post" id="agr-form">
+    <label>Type<select name="kind" id="f-kind">{% for k in kinds %}<option {{ 'selected' if f.get('kind') == k }}>{{ k }}</option>{% endfor %}</select></label>
+    <label>Other party<input name="party" id="f-party" required maxlength="100" value="{{ f.get('party', '') }}" placeholder="Organisation name"></label>
+    <label>Their contact (phone or email)<input name="contact" maxlength="100" value="{{ f.get('contact', '') }}"></label>
+    <label>Starts<input type="date" name="start" id="f-start" value="{{ f.get('start', today.isoformat()) }}" required></label>
+    <label>Ends<input type="date" name="end" id="f-end" value="{{ f.get('end', '') }}" required></label>
+    <label class="full">Title<input name="title" id="f-title" maxlength="120" value="{{ f.get('title', '') }}"></label>
+    <label class="full">Text<textarea name="body" id="f-body" rows="16" required>{{ f.get('body', '') }}</textarea></label>
+    <div class="full"><button class="btn go">Create draft</button></div>
+  </form>
+</section>
+<script>
+const TPL = {{ tpl|tojson }}, HOSP = {{ hospital|tojson }};
+const $ = id => document.getElementById(id);
+function fmt(d) { if (!d) return ''; const x = new Date(d + 'T00:00:00'); return x.toLocaleDateString('en-GB', {day: '2-digit', month: 'long', year: 'numeric'}); }
+let touched = false;
+$('f-body').addEventListener('input', () => touched = true);
+function fill() {
+  const t = TPL[$('f-kind').value]; if (!t) return;
+  if (!touched || !$('f-body').value.trim()) {
+    $('f-body').value = t.body.replaceAll('{hospital}', HOSP).replaceAll('{party}', $('f-party').value || '[the other party]').replaceAll('{start}', fmt($('f-start').value)).replaceAll('{end}', fmt($('f-end').value));
+    $('f-title').value = t.title + ($('f-party').value ? ': ' + $('f-party').value : '');
+  }
+}
+['f-kind', 'f-party', 'f-start', 'f-end'].forEach(i => $(i).addEventListener('input', fill)); fill();
+</script>
+{% endblock %}

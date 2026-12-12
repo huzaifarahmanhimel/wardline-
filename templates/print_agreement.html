@@ -1,0 +1,26 @@
+{% extends "print_base.html" %}
+{% block title %}{{ a.code }}{% endblock %}
+{% block back %}{{ url_for('agr_view', aid=a.id) }}{% endblock %}
+{% block doc %}
+<div class="t">{{ a.kind|upper }} AGREEMENT</div>
+<div class="n mono">{{ a.code }}</div>
+<div class="n">{{ a.state|capitalize }}</div>
+{% endblock %}
+{% block body %}
+<h2 style="font-size:16px;margin-top:20px">{{ a.title }}</h2>
+<div style="white-space:pre-wrap;line-height:1.65;margin:12px 0 8px">{{ a.body }}</div>
+<div class="grid2">
+  {% for side, label in (('hospital_sig', hospital.name), ('party_sig', a.party)) %}
+  {% set s = a[side] %}
+  <div class="box"><div class="lbl">For {{ label }}</div>
+    {% if s %}
+      {% if s.method == 'drawn' %}<img src="{{ s.sig }}" alt="" style="height:64px;display:block"> {% else %}<div style="font:italic 28px/1.2 'Brush Script MT','Segoe Script',cursive">{{ s.name }}</div>{% endif %}
+      <div><strong>{{ s.name }}</strong>, {{ s.title }}</div>
+      <div class="mono code">{{ s.ts|dt('%d %b %Y, %H:%M') }}</div>
+    {% else %}<div style="height:64px"></div><div class="code">Not signed</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+<div class="words mono" style="font-size:11px">Document fingerprint (SHA-256): {{ a.hash }}<br>
+  {% for s in a.sigs %}{{ s.side|capitalize }} signature recorded {{ s.ts }}{% if s.ip %} from {{ s.ip }}{% endif %}, text {{ 'unchanged' if s.intact else 'CHANGED after signing' }}.<br>{% endfor %}</div>
+{% endblock %}

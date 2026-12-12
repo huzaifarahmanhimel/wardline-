@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ a.code }}{% endblock %}
+{% block top_actions %}<a class="btn" href="{{ url_for('agr_list') }}">All agreements</a><a class="btn" href="{{ url_for('agr_print', aid=a.id) }}" target="_blank">Print</a>{% endblock %}
+{% block content %}
+<div class="page-head"><div>
+  <h1>{{ a.title }}</h1>
+  <p class="sub">{{ a.code }} · {{ a.kind }} · with {{ a.party }}{% if a.party_contact %} ({{ a.party_contact }}){% endif %}{% if a.start_on %} · {{ a.start_on|dt('%d %b %Y') }} to {{ a.end_on|dt('%d %b %Y') }}{% endif %}</p>
+</div></div>
+
+<div class="steps">
+  <span class="st {{ 'done' if a.hospital_sig else 'on' }}">1 Hospital signs</span>
+  <span class="st {{ 'done' if a.party_sig else 'on' if a.hospital_sig }}">2 {{ a.party }} signs</span>
+  <span class="st {{ 'done' if a.state == 'signed' }}">3 Signed{% if a.state == 'expired' %} and expired{% endif %}</span>
+  {% if a.state == 'cancelled' %}<span class="st on">Cancelled</span>{% endif %}
+</div>
+
+<div class="split">
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Text</h2>{% if a.locked %}<span class="pill ok">Locked after signing</span>{% endif %}</div>
+      {% if not a.locked and a.state != 'cancelled' %}
+      <form class="adm-form" method="post" action="{{ url_for('agr_edit', aid=a.id) }}">
+        <label>Title<input name="title" value="{{ a.title }}" maxlength="120"></label>
+        <label>Other party<input name="party" value="{{ a.party }}" maxlength="100"></label>
+        <label>Their contact<input name="contact" value="{{ a.party_contact or '' }}" maxlength="100"></label>
+        <label>Starts<input type="date" name="start" value="{{ a.start_on or '' }}"></label>
+        <label>Ends<input type="date" name="end" value="{{ a.end_on or '' }}"></label>
+        <label class="full">Text<textarea name="body" rows="14">{{ a.body }}</textarea></label>
+        <div class="full"><button class="btn">Save changes</button></div>
+      </form>
+      {% else %}<div class="agr-text">{{ a.body }}</div>{% endif %}
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Signatures</h2></div>
+      {% for s in a.sigs %}
+      <div class="sigline">
+        {% if s.method == 'drawn' %}<img src="{{ s.sig }}" alt="Signature of {{ s.name }}">{% else %}<span class="typed">{{ s.name }}</span>{% endif %}
+        <div><b>{{ s.name }}</b><div class="muted" style="font-size:12px">{{ s.title }} · {{ 'for the hospital' if s.side == 'hospital' else 'for ' ~ a.party }}</div>
+          <div class="muted mono" style="font-size:12px">{{ s.ts|dt('%d %b %Y, %H:%M') }}{% if s.ip %} · {{ s.ip }}{% endif %}</div>
+          <div style="font-size:12px;color:{{ 'var(--accent)' if s.intact else 'var(--bad)' }}">{{ 'Text unchanged since signing' if s.intact else 'Text changed after signing' }} · <span class="mono">{{ s.doc_hash[:12] }}</span></div></div>
+      </div>
+      {% else %}<p class="muted fu-pad">Nobody has signed yet.</p>{% endfor %}
+    </section>
+
+    {% if not a.hospital_sig and a.state != 'cancelled' %}
+    <section class="card">
+      <div class="card-head"><h2>Sign for the hospital</h2></div>
+      <form method="post" action="{{ url_for('agr_sign', aid=a.id) }}">
+        <div class="adm-form">
+          <label>Your full name<input name="name" value="{{ me.name if me else '' }}" required maxlength="80"></label>
+          <label>Your position<input name="title" placeholder="e.g. Hospital Director" required maxlength="80"></label>
+        </div>
+        <div class="sigpad">
+          <div class="sig-tabs"><button type="button" class="sig-tab on" data-mode="drawn">Draw</button><button type="button" class="sig-tab" data-mode="typed">Type</button><button type="button" class="btn small quiet sig-clear">Clear</button></div>
+          <canvas aria-label="Signature pad"></canvas><div class="sig-typed">Your name</div>
+        </div>
+        <input type="hidden" name="method" value="drawn"><input type="hidden" name="sig">
+        <div class="adm-form"><label class="full" style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" name="authorised" value="1" style="width:auto"> I have read this agreement and I am authorised to sign it for the hospital.</label>
+          <div class="full"><button class="btn go">Sign for the hospital</button></div></div>
+      </form>
+      <script src="{{ url_for('static', filename='sign.js', v=asset_v) }}" defer></script>
+    </section>
+    {% elif a.state == 'awaiting party' %}
+    <section class="card">
+      <div class="card-head"><h2>Send to {{ a.party }}</h2></div>
+      <p class="muted fu-pad" style="padding-bottom:8px">Send this link by WhatsApp, SMS or email. They read the text and sign on their phone. Anyone with the link can sign, so send it only to the right person.</p>
+      <div class="copy-row"><input readonly value="{{ link }}" id="lnk" aria-label="Signing link"><button class="btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('lnk').value);this.textContent='Copied'">Copy</button></div>
+    </section>
+    {% endif %}
+    {% if a.state in ('draft', 'awaiting party') %}
+    <form method="post" action="{{ url_for('agr_cancel', aid=a.id) }}"><button class="btn quiet">Cancel this agreement</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

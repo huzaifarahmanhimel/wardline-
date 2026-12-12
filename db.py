@@ -109,6 +109,9 @@ PERMISSIONS = {
     "comms": {"messages", "exceptions", "audit_log", "chat_sessions", "patients", "serial_alerts", "amb_requests"},  # patients: chatbot registration only
     "ambulance": {"ambulances", "amb_requests", "exceptions", "audit_log"},
     "followup": {"rx_events", "fu_visits", "rx", "messages", "exceptions", "audit_log"},
+    "party": {"agreement_sigs", "agreements", "audit_log"},              # the other side of an agreement, signing from their link
+    "payroll": {"pay_runs", "pay_lines", "exceptions", "audit_log"},     # drafts only: a person approves and records payment
+    "agreements": {"agreements", "exceptions", "audit_log"},             # can flag and mark expired; can never sign or edit a text
     "surge": {"surge_alerts", "surge_replies", "doctor_links", "daily_load", "weather_days", "settings", "exceptions", "audit_log"},
     "staff": None,  # humans: unrestricted on admin tables
 }
@@ -142,7 +145,7 @@ def write(con, actor, sql, params=()):
         raise ValueError("write() only accepts INSERT, UPDATE or DELETE")
     table = m.group(1).lower()
     # people sign in as "staff:<name>" and may write to any admin table; agents only to their own
-    allowed = None if actor == "staff" or actor.startswith("staff:") else PERMISSIONS.get(actor, set())
+    allowed = None if actor == "staff" or actor.startswith("staff:") else PERMISSIONS.get("party" if actor.startswith("party:") else actor, set())
     if allowed is not None and table not in allowed:
         con.execute(
             "INSERT INTO audit_log (ts, actor, action, entity, detail) VALUES (?,?,?,?,?)",
@@ -591,6 +594,11 @@ def seed(con, rng=None):
     import followup
     followup.ensure(con)
     followup.seed_demo(con)
+    import payroll, mou
+    payroll.ensure(con)
+    payroll.seed_demo(con)
+    mou.ensure(con)
+    mou.seed_demo(con, "Wardline General Hospital")
 
     # inbound patient messages waiting for the comms agent
     for p, body in [(40, "Can I move my appointment on Sunday to the afternoon?"),
@@ -631,6 +639,11 @@ def init(reset=False):
         import followup
         followup.ensure(con)
         followup.seed_demo(con)
+        import payroll, mou
+        payroll.ensure(con)
+        payroll.seed_demo(con)
+        mou.ensure(con)
+        mou.seed_demo(con, "Wardline General Hospital")
         con.commit()
     con.close()
 

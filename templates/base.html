@@ -32,6 +32,13 @@
       <a href="{{ url_for('packages') }}" class="{{ 'on' if here == 'packages' }}">{{ ui.icon('package') }}<span class="lbl">Billing packages</span></a>
       <a href="{{ url_for('messages') }}" class="{{ 'on' if here == 'messages' }}">{{ ui.icon('message') }}<span class="lbl">Patient messages</span></a>
     </nav>
+    {% if can_pay or can_agr %}
+    <div class="nav-label">Administration</div>
+    <nav class="nav">
+      {% if can_pay %}<a href="{{ url_for('payroll_page') }}" class="{{ 'on' if here in ('payroll_page', 'payroll_run') }}">{{ ui.icon('users') }}<span class="lbl">People and payroll</span></a>{% endif %}
+      {% if can_agr %}<a href="{{ url_for('agr_list') }}" class="{{ 'on' if here in ('agr_list', 'agr_view', 'agr_new') }}">{{ ui.icon('file') }}<span class="lbl">Agreements</span></a>{% endif %}
+    </nav>
+    {% endif %}
     <div class="nav-label">Oversight</div>
     <nav class="nav">
       <a href="{{ url_for('agents_page') }}" class="{{ 'on' if here == 'agents_page' }}">{{ ui.icon('shield') }}<span class="lbl">Agents and permissions</span></a>
