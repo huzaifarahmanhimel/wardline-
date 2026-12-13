@@ -19,8 +19,11 @@
       <input type="hidden" name="next" value="{{ next }}">
       <div class="field"><label for="name">Your name</label>
         <input id="name" name="name" placeholder="Nusrat Rahman" required autofocus value="{{ request.form.get('name', '') }}"></div>
-      <div class="field"><label for="role">Role</label>
-        <select id="role" name="role">{% for r in roles %}<option {{ 'selected' if request.form.get('role') == r }}>{{ r }}</option>{% endfor %}</select></div>
+      {% set HINT = {'Front desk': ('Visits, beds, messages', 'calendar'), 'Nurse manager': ('Beds, staff, stock, follow-up', 'stetho'), 'Billing': ('Bills, packages, agreements', 'receipt'), 'Admin': ('Every page, payroll', 'shield')} %}
+      <fieldset class="lg-roles"><legend>I work as</legend>
+        {% for r in roles %}<label class="lg-role" style="--i:{{ loop.index0 }}"><input type="radio" name="role" value="{{ r }}" {{ 'checked' if (request.form.get('role') or 'Admin') == r }}>
+          <span>{{ ui.icon(HINT[r][1]) }}<b>{{ r }}</b><small>{{ HINT[r][0] }}</small></span></label>{% endfor %}
+      </fieldset>
       <div class="field"><label for="password">Password</label>
         <input id="password" name="password" type="password" placeholder="Any password" required></div>
       {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
@@ -42,7 +45,7 @@
         <span><i class="lb-key occ"></i>Occupied</span><span><i class="lb-key due"></i>Due out today</span><span><i class="lb-key free"></i>Free</span><span><i class="lb-key clean"></i>Cleaning</span>
       </div>
     </div>
-    <p class="login-quote">Six agents handle the routine work. Anything clinical, costly or unusual waits for a person.</p>
+    <p class="login-quote">Eleven agents handle the routine work. Anything clinical, costly or unusual waits for a person.</p>
   </aside>
 </main>
 </body>

@@ -114,6 +114,15 @@
 {% endif %}
 <script>
 {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.stats .figure, .bs-n').forEach(el => {
+    if (el.querySelector('[data-count]') || el.hasAttribute('data-count')) return;
+    const node = [...el.childNodes].find(n => n.nodeType === 3 && /\d/.test(n.nodeValue)); if (!node) return;
+    const m = node.nodeValue.match(/^(\s*[^\d-]*)(-?[\d,]+)(\.\d+)?(.*)$/s); if (!m || m[3]) return;
+    const end = +m[2].replace(/,/g, ''); if (!end || end > 1e9) return;
+    const comma = m[2].includes(','), t0 = performance.now();
+    const fmt = v => comma ? Math.round(v).toLocaleString('en-IN') : String(Math.round(v));
+    (function f(t) { const p = Math.min(1, (t - t0) / 800); node.nodeValue = m[1] + fmt(end * (1 - Math.pow(1 - p, 3))) + m[4]; if (p < 1) requestAnimationFrame(f); })(t0);
+  });
   const btn = document.getElementById('navMoreBtn'), box = document.getElementById('navMore');
   if (btn && box) {
     let open = box.classList.contains('open');
