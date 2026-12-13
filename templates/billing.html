@@ -4,38 +4,123 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Billing and insurance claims</h1>
-    <p class="sub">Charges come from bed days and visits, coverage is checked against the policy on file, and the claim goes to the insurer. Open a bill for its full breakdown, print it, or take a payment.</p>
+    <h1>Billing</h1>
+    <p class="sub">Outpatient visits, stays, pharmacy and insurance claims in one place. Pick a bill to see every line and take a payment.</p>
   </div>
 </div>
 
-<div class="stats">
-  <div class="card stat"><div class="label">Ready to bill</div><div class="figure num">{{ pending }}</div><div class="note">discharges and completed visits</div></div>
-  <div class="card stat"><div class="label">Billed so far</div><div class="figure num">{{ totals.t|money }}</div><div class="note">{{ claims|length }} bills</div></div>
-  <div class="card stat"><div class="label">Claimed from insurers</div><div class="figure num">{{ totals.payer|money }}</div><div class="note">insurer share</div></div>
-  <div class="card stat lead"><div class="label">Still due from patients</div><div class="figure num">{{ (totals.pat - totals.collected)|money }}</div><div class="note">{{ totals.collected|money }} collected of {{ totals.pat|money }}</div></div>
+<div class="ap2-stats bl-stats">
+  <div class="ap2-stat"><span class="ap2-l">Billed today</span><b class="mono" data-money="{{ stats.billed_today }}">{{ stats.billed_today|money }}</b><span class="ap2-s">{{ stats.bills_today }} {{ 'bill' if stats.bills_today == 1 else 'bills' }} · {{ stats.billed|money }} in all</span></div>
+  <div class="ap2-stat"><span class="ap2-l">Collected</span><b class="mono" data-money="{{ stats.collected }}">{{ stats.collected|money }}</b><span class="ap2-s">{{ stats.collected_today|money }} today{% if stats.methods_today %} · {{ stats.methods_today.replace(',', ', ') }}{% endif %}</span></div>
+  <button class="ap2-stat" data-bf="due"><span class="ap2-l">Still to collect</span><b class="mono {{ 'warn-t' if stats.due }}" data-money="{{ stats.due }}">{{ stats.due|money }}</b><span class="ap2-s">{{ stats.due_n }} {{ 'bill' if stats.due_n == 1 else 'bills' }} from patients</span></button>
+  <button class="ap2-stat" data-bf="insurer"><span class="ap2-l">With insurers</span><b class="mono" data-money="{{ stats.insurer }}">{{ stats.insurer|money }}</b><span class="ap2-s">{{ stats.insurer_n }} open {{ 'claim' if stats.insurer_n == 1 else 'claims' }}</span></button>
 </div>
 
-<section class="card">
-  <div class="card-head"><h2>Bills</h2><span class="mono muted">Newest first</span></div>
-  {% if claims %}
-  <table class="stack-sm">
-    <tr><th>Bill</th><th>Patient</th><th>Payer</th><th>Status</th><th class="num">Total</th><th class="num">Insurer</th><th class="num">Patient</th><th class="num">Balance</th><th></th></tr>
-    {% for c in claims %}
-    {% set bal = c.patient_share - c.paid %}
-    <tr>
-      <td data-l="Bill"><a class="go-link mono" href="{{ url_for('bill_sheet', cid=c.id) }}" target="_blank">CL-{{ '%04d'|format(c.id) }}</a></td>
-      <td data-l="Patient">{{ ui.who(c.pname, c.mrn) }}</td>
-      <td data-l="Payer" class="secondary">{{ c.payer }}</td>
-      <td data-l="Status"><span class="status"><span class="dot {{ 'accent' if c.status == 'submitted' else '' }}"></span>{{ c.status|capitalize }}</span></td>
-      <td data-l="Total" class="num mono">{{ c.total|money }}</td>
-      <td data-l="Insurer" class="num mono">{{ c.payer_share|money }}</td>
-      <td data-l="Patient" class="num mono">{{ c.patient_share|money }}</td>
-      <td data-l="Balance" class="num mono">{% if bal > 0 %}<span class="neg">{{ bal|money }}</span>{% elif c.patient_share %}<span class="pos">Paid</span>{% else %}<span class="muted">–</span>{% endif %}</td>
-      <td class="num"><a class="btn small" href="{{ url_for('patient', pid=c.pid) }}">{{ 'Collect' if bal > 0 else 'Details' }}</a></td>
-    </tr>
+{% if pending %}
+<div class="bl-note"><span><b class="mono">{{ pending }}</b> discharges and finished visits are ready to bill.</span>{{ ui.run('billing', 'Bill them now') }}</div>
+{% endif %}
+
+<div class="ap2-depts bl-types" role="group" aria-label="Filter bills">
+  {% for key, label in [('all', 'All'), ('outpatient', 'Outpatients'), ('admitted', 'Admitted patients'), ('pharmacy', 'Pharmacy'), ('insurer', 'Insurance claims'), ('due', 'Balance due')] %}
+  <button class="{{ 'on' if loop.first }}" data-bf="{{ key }}">{{ label }} <span class="mono">{{ counts[key] }}</span></button>
+  {% endfor %}
+</div>
+
+<div class="bl-wrap">
+  <section class="card bl-list">
+    <div class="ap2-head">
+      <div><h2>Bills</h2><p class="muted" id="blCount">Showing {{ claims|length }} of {{ claims|length }}</p></div>
+      <div class="search ap2-find">{{ ui.icon('search') }}<input id="blq" placeholder="Bill, patient or record" aria-label="Find a bill" autocomplete="off"></div>
+    </div>
+    {% if claims %}
+    <div class="bl-tw">
+    <table class="bl-t">
+      <thead><tr><th>Bill no.</th><th>Patient</th><th class="num">Amount</th><th class="num">Balance</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for c in claims %}
+      <tr class="bl-row {{ 'on' if c.id == first }}" data-id="{{ c.id }}" data-kind="{{ c.kind }}" data-ins="{{ 1 if c.payer_share > 0 else 0 }}" data-due="{{ 1 if c.balance > 0 else 0 }}"
+          data-q="{{ (c.prefix ~ '-' ~ c.id ~ ' ' ~ c.pname ~ ' ' ~ c.mrn)|lower }}" tabindex="0" style="--i:{{ loop.index0 if loop.index0 < 16 else 16 }}">
+        <td class="mono bl-no">{{ c.prefix }}-{{ '%04d'|format(c.id) }}</td>
+        <td><b>{{ c.pname }}</b><small>{{ c.sub }}</small></td>
+        <td class="num mono">{{ c.total|money }}</td>
+        <td class="num mono {{ 'neg' if c.balance else 'muted' }}">{{ c.balance|money }}</td>
+        <td><span class="bl-pill {{ c.tone }}">{{ c.state }}</span></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="empty" id="blNone" hidden>No bill matches</div>
+    {% else %}<div class="empty">No bills yet. Run the billing agent.</div>{% endif %}
+  </section>
+
+  <aside class="card bl-detail" id="blDetail" aria-live="polite">
+    {% for c in claims if details.get(c.id) %}{% set b = details[c.id] %}
+    <div class="bl-d" data-for="{{ c.id }}" {{ '' if c.id == first else 'hidden' }}>
+      <div class="bl-dh"><h2>Bill {{ c.prefix }}-{{ '%04d'|format(c.id) }}</h2><span class="bl-pill {{ c.tone }}">{{ 'Due now' if c.balance and not c.paid else c.state }}</span></div>
+      <div class="bl-pt"><b>{{ b.p.name }}</b>
+        <small>{{ (age(b.p.dob) ~ ' years · ') if age(b.p.dob) is not none }}{{ c.sub }} · record <span class="mono">{{ b.p.mrn }}</span></small></div>
+      <ul class="bl-lines">
+        {% for g in b.groups %}
+        <li><span><b>{{ g.name }}</b><small>{{ g.lines|length }} {{ 'item' if g.lines|length == 1 else 'items' }}{% if g.lines|length == 1 %} · {{ g.lines[0].description }}{% endif %}</small></span><span class="mono">{{ g.subtotal|money }}</span></li>
+        {% endfor %}
+      </ul>
+      <dl class="bl-sum">
+        <div><dt>Total</dt><dd class="mono">{{ b.c.total|money }}</dd></div>
+        {% if b.c.payer_share %}<div><dt>{{ b.c.payer }} covers {{ b.pct }}%</dt><dd class="mono">− {{ b.c.payer_share|money }}</dd></div>{% endif %}
+        {% for y in b.pays %}<div><dt>Paid by {{ y.method }}, {{ y.created_at|dt('%d %b') }}</dt><dd class="mono">− {{ y.amount|money }}</dd></div>{% endfor %}
+      </dl>
+      <div class="bl-due"><span>To collect now</span><b class="mono" data-money="{{ b.balance }}">{{ b.balance|money }}</b></div>
+      {% if b.balance > 0 %}
+      <form method="post" action="{{ url_for('pay_bill', cid=c.id) }}" class="bl-pay">
+        <span class="bl-pl">Pay by</span>
+        <div class="bl-methods" role="radiogroup" aria-label="Payment method">
+          {% for m in methods %}<label><input type="radio" name="method" value="{{ m }}" {{ 'checked' if loop.first }}><span>{{ m }}</span></label>{% endfor %}
+        </div>
+        <div class="bl-amt"><label for="amt{{ c.id }}">Amount</label><input id="amt{{ c.id }}" name="amount" type="number" min="1" max="{{ b.balance }}" value="{{ b.balance }}" class="mono"></div>
+        <input name="reference" placeholder="Reference (bKash or card number), optional" maxlength="40" aria-label="Reference">
+        <button class="btn go bl-go">Take payment</button>
+      </form>
+      {% else %}<p class="muted bl-paid">{{ 'Nothing for the patient to pay. The insurer share is claimed.' if not b.c.patient_share else 'Paid in full.' }}</p>{% endif %}
+      <div class="bl-links"><a class="btn small" href="{{ url_for('bill_sheet', cid=c.id) }}" target="_blank">{{ ui.icon('printer') }}Print bill</a><a class="btn small quiet" href="{{ url_for('patient', pid=c.pid) }}">Patient profile</a></div>
+    </div>
     {% endfor %}
-  </table>
-  {% else %}<div class="empty">No bills yet. Run the billing agent.</div>{% endif %}
-</section>
+    {% if not claims %}<div class="empty">Pick a bill to see it here</div>{% endif %}
+  </aside>
+</div>
+
+<script>
+{
+  const rows = [...document.querySelectorAll('.bl-row')], q = document.getElementById('blq'), cnt = document.getElementById('blCount');
+  let f = 'all';
+  const show = id => {
+    rows.forEach(r => r.classList.toggle('on', r.dataset.id === id));
+    document.querySelectorAll('.bl-d').forEach(d => {
+      const on = d.dataset.for === id; d.hidden = !on;
+      if (on) { d.classList.remove('in'); void d.offsetWidth; d.classList.add('in'); }
+    });
+    if (window.innerWidth < 1100) document.getElementById('blDetail').scrollIntoView({behavior: 'smooth', block: 'start'});
+  };
+  const apply = () => {
+    const t = q.value.trim().toLowerCase(); let n = 0;
+    rows.forEach(r => {
+      const d = r.dataset;
+      const okF = f === 'all' || (f === 'insurer' ? d.ins === '1' : f === 'due' ? d.due === '1' : d.kind === f);
+      const ok = okF && (!t || d.q.includes(t)); r.hidden = !ok; n += ok;
+    });
+    cnt.textContent = `Showing ${n} of ${rows.length}`;
+    document.getElementById('blNone').hidden = n > 0;
+  };
+  rows.forEach(r => { r.addEventListener('click', () => show(r.dataset.id)); r.addEventListener('keydown', e => { if (e.key === 'Enter') show(r.dataset.id); }); });
+  document.querySelectorAll('[data-bf]').forEach(b => b.addEventListener('click', () => {
+    f = b.dataset.bf; document.querySelectorAll('.bl-types [data-bf]').forEach(x => x.classList.toggle('on', x.dataset.bf === f)); apply();
+  }));
+  q.addEventListener('input', apply);
+  const fmt = n => '৳' + Math.round(n).toLocaleString('en-IN');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.bl-stats [data-money]').forEach(el => {
+    const end = +el.dataset.money; if (!end) return; const t0 = performance.now();
+    (function g(t) { const p = Math.min(1, (t - t0) / 900); el.textContent = fmt(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(g); else el.textContent = fmt(end); })(t0);
+  });
+}
+</script>
 {% endblock %}

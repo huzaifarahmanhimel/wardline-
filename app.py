@@ -1695,15 +1695,54 @@ def package_change(kid, action):
 @app.route("/billing")
 def billing():
     con = db.connect()
-    claims = con.execute("SELECT c.*, p.name pname, p.mrn, p.id pid, "
-                         "(SELECT COALESCE(SUM(amount),0) FROM payments y WHERE y.claim_id=c.id) paid "
-                         "FROM claims c JOIN patients p ON p.id=c.patient_id ORDER BY c.id DESC").fetchall()
+    rows = con.execute("SELECT c.*, p.name pname, p.mrn, p.id pid, "
+                       "(SELECT COALESCE(SUM(amount),0) FROM payments y WHERE y.claim_id=c.id) paid, "
+                       "(SELECT method FROM payments y WHERE y.claim_id=c.id ORDER BY y.id DESC LIMIT 1) method, "
+                       "(SELECT source FROM charges h WHERE h.claim_id=c.id ORDER BY h.id LIMIT 1) src, "
+                       "(SELECT source_id FROM charges h WHERE h.claim_id=c.id ORDER BY h.id LIMIT 1) src_id "
+                       "FROM claims c JOIN patients p ON p.id=c.patient_id ORDER BY c.id DESC").fetchall()
     pending_adm = con.execute("SELECT COUNT(*) c FROM admissions WHERE status='discharged' AND billed=0").fetchone()["c"]
     pending_opd = con.execute("SELECT COUNT(*) c FROM appointments WHERE status='completed'").fetchone()["c"]
-    totals = con.execute("SELECT COALESCE(SUM(total),0) t, COALESCE(SUM(payer_share),0) payer, COALESCE(SUM(patient_share),0) pat, "
-                         "(SELECT COALESCE(SUM(amount),0) FROM payments) collected FROM claims").fetchone()
+    t = date.today().isoformat()
+    claims, details = [], {}
+    for r in rows:
+        c = dict(r)
+        c["balance"] = max(0, c["patient_share"] - c["paid"])
+        if c["src"] == "admission":
+            s = con.execute("SELECT b.label, a.status FROM admissions a JOIN beds b ON b.id=a.bed_id WHERE a.id=?", (c["src_id"],)).fetchone()
+            c["kind"], c["prefix"] = "admitted", "IP"
+            c["sub"] = ("Final bill" if s and s["status"] == "discharged" else "Stay bill") + (f" · bed {s['label']}" if s else "")
+        elif c["src"] == "pharmacy":
+            c["kind"], c["prefix"], c["sub"] = "pharmacy", "PH", "Pharmacy and services"
+        else:
+            s = con.execute("SELECT pr.name FROM appointments a JOIN providers pr ON pr.id=a.provider_id WHERE a.id=?", (c["src_id"],)).fetchone()
+            c["kind"], c["prefix"], c["sub"] = "outpatient", "OP", "Outpatient visit" + (f" · {s['name']}" if s else "")
+        if c["balance"] == 0 and c["patient_share"] > 0:
+            c["state"], c["tone"] = "Paid" + (f" · {c['method']}" if c["method"] else ""), "ok"
+        elif c["paid"]:
+            c["state"], c["tone"] = "Part paid", "warn"
+        elif c["patient_share"] == 0 and c["payer_share"] > 0:
+            c["state"], c["tone"] = "With insurer", ""
+        else:
+            c["state"], c["tone"] = "Due", "warn"
+        c["today"] = (c["created_at"] or "")[:10] == t
+        claims.append(c)
+    for c in claims[:80]:
+        details[c["id"]] = bill_detail(con, c["id"])
+    paid_today = con.execute("SELECT COALESCE(SUM(amount),0) s, GROUP_CONCAT(DISTINCT method) m FROM payments WHERE date(created_at)=?", (t,)).fetchone()
+    stats = {"billed_today": sum(c["total"] for c in claims if c["today"]), "bills_today": sum(c["today"] for c in claims),
+             "billed": sum(c["total"] for c in claims), "collected_today": paid_today["s"], "methods_today": paid_today["m"],
+             "collected": sum(c["paid"] for c in claims),
+             "due": sum(c["balance"] for c in claims), "due_n": sum(1 for c in claims if c["balance"] > 0),
+             "insurer": sum(c["payer_share"] for c in claims if c["status"] == "submitted"),
+             "insurer_n": sum(1 for c in claims if c["status"] == "submitted" and c["payer_share"] > 0)}
+    counts = {"all": len(claims), "outpatient": sum(c["kind"] == "outpatient" for c in claims), "admitted": sum(c["kind"] == "admitted" for c in claims),
+              "pharmacy": sum(c["kind"] == "pharmacy" for c in claims), "insurer": sum(c["payer_share"] > 0 for c in claims),
+              "due": stats["due_n"]}
     con.close()
-    return render_template("billing.html", claims=claims, pending=pending_adm + pending_opd, totals=totals, methods=PAY_METHODS)
+    first = next((c["id"] for c in claims if c["balance"] > 0), claims[0]["id"] if claims else None)
+    return render_template("billing.html", claims=claims, details=details, stats=stats, counts=counts, first=first,
+                           pending=pending_adm + pending_opd, methods=PAY_METHODS, age=age)
 
 
 # ------------------------------------------------------------------ patients and bills
