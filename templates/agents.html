@@ -1,37 +1,71 @@
 {% extends "base.html" %}
 {% block title %}Agents and permissions{% endblock %}
 {% block content %}
+{% set st, txt = ai_status %}
+{% set ICON = {'scheduling': 'calendar', 'beds': 'bed', 'staffing': 'users', 'inventory': 'package', 'billing': 'receipt', 'comms': 'message', 'surge': 'radar', 'ambulance': 'ambulance', 'followup': 'clock', 'payroll': 'idcard', 'agreements': 'file'} %}
+{% set TBL = {'appointments': 'Appointments', 'slots': 'Clinic slots', 'messages': 'Patient messages', 'exceptions': 'Needs a person', 'audit_log': 'Audit log', 'admissions': 'Admissions', 'beds': 'Beds', 'bed_requests': 'Bed requests', 'shifts': 'Shifts', 'inventory': 'Stock', 'purchase_orders': 'Orders', 'claims': 'Bills', 'charges': 'Bill lines', 'patient_items': 'Items given', 'settings': 'Settings', 'daily_load': 'Daily visits', 'doctor_links': 'Doctor links', 'surge_alerts': 'Surge alerts', 'surge_replies': 'Doctor replies', 'weather_days': 'Weather', 'amb_requests': 'Ambulance calls', 'ambulances': 'Ambulances', 'rx': 'Medicines', 'rx_events': 'Reminders sent', 'fu_visits': 'Follow-up visits', 'pay_runs': 'Payroll runs', 'pay_lines': 'Payslips', 'agreements': 'Agreements', 'chat_sessions': 'Chats', 'patients': 'Patients'} %}
 <div class="page-head">
   <div>
     <h1>Agents and permissions</h1>
-    <p class="sub">Each agent can write only to the tables listed. Any other write is refused and recorded in the audit log. There are no clinical tables in this database, so no agent can reach them.</p>
+    <p class="sub">{{ agents|length }} agents do the routine work. Each one can only change the records listed on its card, and anything costly or unusual waits for a person. There are no medical records here, so no agent can reach them.</p>
   </div>
 </div>
-{% set st, txt = ai_status %}
-<section class="card" style="margin-bottom:16px">
-  <div class="card-head flat">
-    <h2>AI engine</h2>
-    <span class="status"><span class="dot {{ {'on':'ok','off':'','error':'warn'}[st] }}"></span>{{ {'on':'Connected','off':'Off','error':'Not responding'}[st] }}</span>
-  </div>
-  <div class="card-body" style="padding-top:8px">
-    <p class="secondary" style="margin:0 0 8px">{{ txt }}.</p>
-    <p class="muted" style="margin:0;font-size:13px">Only message text, visit reasons, bill figures, bed and stock counts and shift numbers are sent. Never names, record numbers or phone numbers. Rules make every decision; the AI only advises, and its advice shows on Needs a person.</p>
+
+<div class="ag-strip">
+  <div class="ag-s" style="--i:0"><b class="mono" data-count="{{ agents|length }}">{{ agents|length }}</b><span>agents</span></div>
+  <div class="ag-s" style="--i:1"><b class="mono" data-count="{{ agents.keys()|select('in', today_n)|list|length }}">{{ agents.keys()|select('in', today_n)|list|length }}</b><span>ran today</span></div>
+  <a class="ag-s" style="--i:2" href="{{ url_for('exceptions') }}"><b class="mono {{ 'warn-t' if open_exceptions }}" data-count="{{ open_exceptions }}">{{ open_exceptions }}</b><span>waiting for a person</span></a>
+  <div class="ag-s ag-ai ai-{{ st }}" style="--i:3"><span class="ag-aidot"></span><div><b>AI {{ {'on':'connected','off':'off','error':'not responding'}[st] }}</b><span>{{ txt }}</span></div></div>
+  <a class="ag-chief" href="{{ url_for('chief_page') }}" style="--i:4">{{ ui.icon('radar') }}<span><b>Run them all</b><small>The Chief agent picks the order</small></span>{{ ui.icon('right') }}</a>
+</div>
+
+<details class="card ag-privacy">
+  <summary>{{ ui.icon('shield') }}<span>What the AI sees, and what it never sees</span>{{ ui.icon('right') }}</summary>
+  <p>Only message text, visit reasons, bill figures, bed and stock counts and shift numbers are sent. Names, record numbers and phone numbers are removed first. Rules make every decision. The AI only adds advice, and that advice shows on Needs a person.</p>
+</details>
+
+<div class="ap2-depts ag-filter" role="group" aria-label="Show agents for">
+  <button class="on" data-g="all">All agents</button>
+  {% for gk, gname, keys in groups %}<button data-g="{{ gk }}">{{ gname }}</button>{% endfor %}
+</div>
+
+{% for gk, gname, keys in groups %}
+<section class="ag-group" data-g="{{ gk }}">
+  <h2 class="ag-gh">{{ gname }}</h2>
+  <div class="ag-grid">
+    {% for k in keys if k in agents %}{% set a = agents[k] %}{% set n_open = open_by.get(k, 0) %}
+    <article class="ag-card" style="--i:{{ loop.index0 }}">
+      <div class="ag-top">
+        <span class="ag-ic">{{ ui.icon(ICON.get(k, 'sparkle')) }}{% if k in recent %}<i class="ag-live" title="Ran in the last 15 minutes"></i>{% endif %}</span>
+        <div class="ag-name"><h3>{{ a.name }}{% if a.ai_role %} {{ ui.ai_tag() }}{% endif %}</h3>
+          <span class="ag-when">{% if k in last %}Last ran {{ last[k].ts|ago }} · {{ last[k].n }} {{ 'action' if last[k].n == 1 else 'actions' }} logged{% else %}Not run yet{% endif %}</span></div>
+        <form class="inline ag-run" method="post" action="{{ url_for('agent_run', key=k) }}"><button class="btn small">{{ ui.icon('play') }}<span>Run</span></button></form>
+      </div>
+      <p class="ag-sum">{{ a.summary }}</p>
+      {% if n_open %}<a class="ag-open" href="{{ url_for('exceptions') }}"><span class="dot warn"></span>{{ n_open }} {{ 'item waits' if n_open == 1 else 'items wait' }} for a person</a>{% endif %}
+      <details class="ag-more">
+        <summary>What it can change<span class="mono">{{ perms[k]|length }}</span>{{ ui.icon('right') }}</summary>
+        <div class="ag-perm">{% for t in perms[k]|sort %}<span class="ag-tag" title="{{ t }}">{{ TBL.get(t, t) }}</span>{% endfor %}</div>
+        <p class="ag-aidoes"><b>AI</b> {{ a.ai_role if a.ai_role else 'Not used. Exact rules only.' }}</p>
+      </details>
+    </article>
+    {% endfor %}
   </div>
 </section>
-<div class="agent-grid">
-  {% for k, a in agents.items() %}
-  <section class="card agent-card">
-    <div class="card-head"><h2>{{ a.name }}{% if a.ai_role %} {{ ui.ai_tag() }}{% endif %}</h2>{{ ui.run(k, 'Run', 'btn small') }}</div>
-    <div class="card-body">
-      <p class="secondary" style="margin:0">{{ a.summary }}</p>
-      <dl class="kv">
-        {% if a.ai_role %}<dt>AI does</dt><dd>{{ a.ai_role }}</dd>{% else %}<dt>AI</dt><dd class="muted">Not used, exact rules only</dd>{% endif %}
-        <dt>Can write</dt><dd class="perm">{% for t in perms[k]|sort %}<span class="tag">{{ t }}</span>{% endfor %}</dd>
-        <dt>Last action</dt><dd class="mono">{{ last[k].ts|dt if k in last else 'Not run yet' }}</dd>
-        <dt>Actions logged</dt><dd class="mono">{{ last[k].n if k in last else 0 }}</dd>
-      </dl>
-    </div>
-  </section>
-  {% endfor %}
-</div>
+{% endfor %}
+
+<script>
+{
+  document.querySelectorAll('.ag-filter [data-g]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.ag-filter [data-g]').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.ag-group').forEach(g => { g.hidden = b.dataset.g !== 'all' && g.dataset.g !== b.dataset.g; });
+  }));
+  document.querySelectorAll('.ag-run').forEach(f => f.addEventListener('submit', () => {
+    const b = f.querySelector('button'); b.classList.add('busy'); b.querySelector('span').textContent = 'Running';
+  }));
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.ag-s [data-count]').forEach(el => {
+    const end = +el.dataset.count; if (!end) return; const s = performance.now();
+    (function f(x) { const p = Math.min(1, (x - s) / 700); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); })(s); });
+}
+</script>
 {% endblock %}

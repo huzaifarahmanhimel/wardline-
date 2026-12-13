@@ -3061,8 +3061,12 @@ def agents_page():
     con = db.connect()
     last = {r["actor"]: r for r in con.execute(
         "SELECT actor, MAX(ts) ts, COUNT(*) n FROM audit_log GROUP BY actor")}
+    open_by = {r["agent"]: r["c"] for r in con.execute("SELECT agent, COUNT(*) c FROM exceptions WHERE status='open' GROUP BY agent")}
+    today = {r["actor"]: r["c"] for r in con.execute("SELECT actor, COUNT(*) c FROM audit_log WHERE ts >= ? GROUP BY actor", (date.today().isoformat(),))}
     con.close()
-    return render_template("agents.html", perms=PERMISSIONS, last=last)
+    import chief
+    recent = {k for k, r in last.items() if r["ts"] and now() - datetime.fromisoformat(r["ts"]) < timedelta(minutes=15)}
+    return render_template("agents.html", perms=PERMISSIONS, last=last, open_by=open_by, today_n=today, recent=recent, groups=chief.GROUPS)
 
 
 @app.get("/chief")
