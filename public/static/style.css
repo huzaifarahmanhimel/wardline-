@@ -2239,3 +2239,29 @@ a.ag-s:hover { border-color: rgba(240,160,60,.4); }
 @media (max-width: 1200px) { .ag-strip { grid-template-columns: repeat(3, 1fr); } .ag-ai, .ag-chief { grid-column: span 3; } }
 @media (max-width: 760px) { .ag-strip { grid-template-columns: 1fr 1fr 1fr; } .ag-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .ag-s, .ag-chief, .ag-card { animation: none; opacity: 1; } .ag-live::after, .ai-on .ag-aidot { animation: none; } }
+
+/* messages v2 */
+.ms-stats .ap2-stat .neg { color: var(--neg); }
+.inbox { border-radius: 16px; }
+.thread { opacity: 0; animation: plIn 340ms var(--ease) forwards; animation-delay: calc(var(--i) * 25ms + 100ms); transition: background 150ms var(--ease); border-bottom: 1px solid var(--line); }
+.thread.on { background: rgba(190,242,100,.05); box-shadow: inset 2px 0 0 var(--accent); }
+.thread .av { font-family: var(--mono); }
+.thread.needs .av, .thread.nurse .av { position: relative; }
+.thread.needs .av::after, .thread.nurse .av::after { content: ""; position: absolute; right: -1px; top: -1px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--card); background: var(--warn); }
+.thread.nurse .av::after { background: var(--neg); animation: o2blink 1.4s ease-in-out infinite; }
+.th-tags { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.ms-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.ms-tag i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ms-tag.needs { color: var(--warn); } .ms-tag.nurse { color: var(--neg); } .ms-tag.tg { color: #5fa8d3; }
+.inbox-pane.in .cv-head, .inbox-pane.in .cv-alert { animation: plIn 260ms var(--ease) both; }
+.inbox-pane.in .msg { animation: msPop 320ms var(--ease) both; animation-delay: calc((6 - var(--d)) * 40ms); }
+.inbox-pane.in .cv-reply { animation: plIn 300ms var(--ease) 120ms both; }
+@keyframes msPop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+.msg.out .bubble-out { background: rgba(190,242,100,.1); border-color: rgba(190,242,100,.22); }
+.cv-day { animation: none; }
+.qr { transition: border-color 150ms var(--ease), color 150ms var(--ease); }
+.qr:hover { border-color: rgba(190,242,100,.5); color: var(--accent); }
+.cv-reply textarea { transition: border-color 150ms var(--ease); }
+.ms-bot { margin-top: 16px; }
+.ms-bot .bp-qr svg { width: 120px; height: 120px; }
+@media (prefers-reduced-motion: reduce) { .thread, .inbox-pane.in .msg, .inbox-pane.in .cv-head, .inbox-pane.in .cv-reply { animation: none; opacity: 1; } }

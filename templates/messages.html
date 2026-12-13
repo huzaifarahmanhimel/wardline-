@@ -5,20 +5,55 @@
 <div class="page-head">
   <div>
     <h1>Patient messages</h1>
-    <p class="sub">One conversation per patient. Admin questions get an automatic reply in English, Bangla or Banglish. Questions about symptoms or medicines are never answered automatically; they go to the nurse station.</p>
+    <p class="sub">One conversation per patient. Admin questions get an automatic reply in Bangla, Banglish or English. Anything about symptoms or medicines goes to a nurse, never to the bot.</p>
   </div>
   <button type="button" class="btn" id="newmsg">{{ ui.icon('message') }}Log or send a message</button>
 </div>
 
-<div class="bed-sum">
-  <button class="bs-item" data-filter="needs"><span class="bs-n mono" style="{{ 'color:var(--warn)' if totals.needs }}">{{ totals.needs }}</span><span>Need a reply</span></button>
-  <button class="bs-item" data-filter="nurse"><span class="bs-n mono" style="{{ 'color:var(--neg)' if totals.nurse }}">{{ totals.nurse }}</span><span>Waiting for a nurse</span></button>
-  <button class="bs-item" data-filter="queued"><span class="bs-n mono">{{ totals.queued }}</span><span>Queued to send</span></button>
-  <div class="bs-item bs-static"><span class="bs-n mono">{{ totals.sent_today }}</span><span>Sent today</span></div>
-  <div class="bs-item bs-static"><span class="bs-n mono accent-text">{{ totals.auto }}</span><span>Answered automatically today</span></div>
+<div class="ap2-stats ms-stats">
+  <button class="ap2-stat" data-filter="needs"><span class="ap2-l">Need a reply</span><b class="mono {{ 'warn-t' if totals.needs }}" data-count="{{ totals.needs }}">{{ totals.needs }}</b><span class="ap2-s">{{ 'front desk can answer these' if totals.needs else 'all caught up' }}</span></button>
+  <button class="ap2-stat" data-filter="nurse"><span class="ap2-l">Nurse to call back</span><b class="mono {{ 'neg' if totals.nurse }}" data-count="{{ totals.nurse }}">{{ totals.nurse }}</b><span class="ap2-s">symptoms or medicines</span></button>
+  <button class="ap2-stat" data-filter="queued"><span class="ap2-l">Queued to send</span><b class="mono" data-count="{{ totals.queued }}">{{ totals.queued }}</b><span class="ap2-s">{{ totals.sent_today }} sent today</span></button>
+  <div class="ap2-stat"><span class="ap2-l">Answered by the bot</span><b class="mono accent-text" data-count="{{ totals.auto }}">{{ totals.auto }}</b><span class="ap2-s">today, without staff</span></div>
 </div>
 
-<section class="card bot-panel">
+<section class="card inbox">
+  <div class="inbox-list">
+    <div class="inbox-tools">
+      <div class="search">{{ ui.icon('search') }}<input id="tq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
+      <div class="tabs bed-filters" role="group" aria-label="Filter conversations">
+        <button class="on" data-filter="all">All</button>
+        <button data-filter="needs">Need reply <span class="mono muted">{{ totals.needs }}</span></button>
+        <button data-filter="nurse">Nurse <span class="mono muted">{{ totals.nurse }}</span></button>
+        <button data-filter="queued">Queued</button>
+      </div>
+    </div>
+    <div class="threads">
+      {% for t in threads %}
+      <button type="button" style="--i:{{ loop.index0 if loop.index0 < 14 else 14 }}" class="thread {{ 'needs' if t.needs }}{{ ' nurse' if t.nurse }}" data-pid="{{ t.pid }}"
+        data-needs="{{ 1 if t.needs else 0 }}" data-nurse="{{ 1 if t.nurse else 0 }}" data-queued="{{ 1 if t.queued else 0 }}" data-q="{{ (t.name ~ ' ' ~ t.mrn)|lower }}">
+        <span class="av">{{ t.name|initials }}</span>
+        <span class="th-mid">
+          <span class="th-top"><span class="th-name">{{ t.name }}</span><span class="mono muted th-at">{{ t.at|ago }}</span></span>
+          <span class="th-last">{% if t.last.direction == 'out' %}<span class="muted">You: </span>{% endif %}{{ t.last.body }}</span>
+          <span class="th-tags">
+            {% if t.nurse %}<span class="ms-tag nurse"><i></i>Nurse to call{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>
+            {% elif t.needs %}<span class="ms-tag needs"><i></i>Needs reply{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>{% endif %}
+            {% if t.queued %}<span class="ms-tag">{{ t.queued }} queued</span>{% endif %}
+            {% if 'telegram' in (chats.get(t.pid) or {}).get('channels', []) %}<span class="ms-tag tg">Telegram</span>{% endif %}
+          </span>
+        </span>
+      </button>
+      {% endfor %}
+      <div class="empty" id="nothreads" hidden>Nothing matches</div>
+    </div>
+  </div>
+  <div class="inbox-pane" id="pane">
+    <div class="empty pane-empty">{{ ui.icon('message') }}<span>Pick a conversation</span></div>
+  </div>
+</section>
+
+<section class="card bot-panel ms-bot">
   <div class="bp-main">
     <div class="bp-txt">
       <h2>Telegram patient chatbot</h2>
@@ -37,41 +72,6 @@
   </div>
 </section>
 
-<section class="card inbox">
-  <div class="inbox-list">
-    <div class="inbox-tools">
-      <div class="search">{{ ui.icon('search') }}<input id="tq" placeholder="Find a patient" aria-label="Find a patient" autocomplete="off"></div>
-      <div class="tabs bed-filters" role="group" aria-label="Filter conversations">
-        <button class="on" data-filter="all">All</button>
-        <button data-filter="needs">Need reply <span class="mono muted">{{ totals.needs }}</span></button>
-        <button data-filter="nurse">Nurse <span class="mono muted">{{ totals.nurse }}</span></button>
-        <button data-filter="queued">Queued</button>
-      </div>
-    </div>
-    <div class="threads">
-      {% for t in threads %}
-      <button type="button" class="thread {{ 'needs' if t.needs }}{{ ' nurse' if t.nurse }}" data-pid="{{ t.pid }}"
-        data-needs="{{ 1 if t.needs else 0 }}" data-nurse="{{ 1 if t.nurse else 0 }}" data-queued="{{ 1 if t.queued else 0 }}" data-q="{{ (t.name ~ ' ' ~ t.mrn)|lower }}">
-        <span class="av">{{ t.name|initials }}</span>
-        <span class="th-mid">
-          <span class="th-top"><span class="th-name">{{ t.name }}</span><span class="mono muted th-at">{{ t.at|ago }}</span></span>
-          <span class="th-last">{% if t.last.direction == 'out' %}<span class="muted">You: </span>{% endif %}{{ t.last.body }}</span>
-          <span class="th-tags">
-            {% if t.nurse %}<span class="pill no">Nurse station{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>
-            {% elif t.needs %}<span class="pill wait">Needs reply{% if t.waiting_min is defined %} · {{ t.waiting_min }} min{% endif %}</span>{% endif %}
-            {% if t.queued %}<span class="pill">{{ t.queued }} queued</span>{% endif %}
-            {% if 'telegram' in (chats.get(t.pid) or {}).get('channels', []) %}<span class="pill ch">Telegram</span>{% endif %}
-          </span>
-        </span>
-      </button>
-      {% endfor %}
-      <div class="empty" id="nothreads" hidden>Nothing matches</div>
-    </div>
-  </div>
-  <div class="inbox-pane" id="pane">
-    <div class="empty pane-empty">{{ ui.icon('message') }}<span>Pick a conversation</span></div>
-  </div>
-</section>
 
 {# ---------- one conversation #}
 {% for t in threads %}
@@ -95,7 +95,7 @@
     {% set ns = namespace(d='') %}
     {% for m in t.msgs %}{% set at = m.send_at or m.created_at %}
     {% if at[:10] != ns.d %}{% set ns.d = at[:10] %}<div class="cv-day">{{ at|dt('%a %d %b') }}</div>{% endif %}
-    <div class="msg {{ m.direction }}">
+    <div class="msg {{ m.direction }}" style="--d:{{ [loop.revindex0, 6]|min }}">
       <div class="bubble-{{ m.direction }}">{{ m.body }}</div>
       <div class="msg-meta mono">
         {% if m.direction == 'out' %}{% if m.kind == 'AI reply' %}{{ ui.ai_tag() }} {% endif %}{{ m.kind|capitalize }} · {% endif %}{% if m.channel == 'telegram' %}Telegram · {% endif %}
@@ -108,7 +108,7 @@
   </div>
   <form class="cv-reply" method="post" action="{{ url_for('message_reply', pid=t.pid) }}">
     <div class="quick">{% for q in quick %}<button type="button" class="qr" data-text="{{ q }}">{{ q.split('.')[0][:34] }}{{ '…' if q.split('.')[0]|length > 34 }}</button>{% endfor %}</div>
-    <textarea name="body" rows="2" placeholder="Write a reply" aria-label="Reply"></textarea>
+    <textarea name="body" rows="2" placeholder="Write a reply. Ctrl + Enter sends" aria-label="Reply"></textarea>
     <div class="cv-row">
       {% if not t.nurse %}<button type="button" class="btn small draft" data-pid="{{ t.pid }}">{{ ui.icon('sparkle') }}Draft a reply</button>{% endif %}
       <span class="muted dr-small draft-why"></span>
@@ -183,7 +183,7 @@
       drawer.innerHTML = ''; drawer.appendChild(t.content.cloneNode(true)); drawer.classList.add('full');
       drawer.hidden = false; drb.hidden = false; document.body.classList.add('noscroll'); wire(drawer);
     } else {
-      pane.innerHTML = ''; pane.appendChild(t.content.cloneNode(true)); wire(pane);
+      pane.innerHTML = ''; pane.appendChild(t.content.cloneNode(true)); pane.classList.remove('in'); void pane.offsetWidth; pane.classList.add('in'); wire(pane);
     }
     history.replaceState(null, '', '?p=' + pid);
   };
@@ -237,5 +237,8 @@
     q.addEventListener('input', render); render(); q.focus();
   });
 }
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.ms-stats [data-count]').forEach(el => {
+    const end = +el.dataset.count; if (!end) return; const st = performance.now();
+    (function f(x) { const p = Math.min(1, (x - st) / 700); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); })(st); });
 </script>
 {% endblock %}
