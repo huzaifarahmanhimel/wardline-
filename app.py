@@ -187,7 +187,7 @@ NAV = [
                   ("followups", "Follow-up care", "clock", (), (FD, NM, BL)),
                   ("ambulances", "Ambulances", "ambulance", (), (FD, NM))]),
     ("Wards and stock", [("beds", "Beds", "bed", (), (FD, NM)),
-                         ("staffing", "Staffing", "users", (), (NM,)),
+                         ("staffing", "Doctors and staff", "stetho", (), (NM,)),
                          ("supplies", "Supplies", "package", (), (NM, BL))]),
     ("Money", [("billing", "Billing", "receipt", (), (BL,)),
                ("packages", "Billing packages", "package", (), (BL,))]),
@@ -1451,8 +1451,43 @@ def settle_gaps(con, who):
 def staffing():
     con = db.connect()
     st = roster_state(con)
+    people = staff_directory(con)
     con.close()
-    return render_template("staffing.html", **st)
+    return render_template("staffing.html", people=people, **st)
+
+
+def staff_directory(con):
+    """Doctors and nurses as cards: who is on duty right now, their load today and this week. No ratings: Wardline has none."""
+    t_now = now()
+    today = date.today()
+    t, h = today.isoformat(), t_now.hour
+    active = {"day", "morning"} if 7 <= h < 15 else {"day", "evening"} if 15 <= h < 19 else {"night", "evening"} if 19 <= h < 23 else {"night"}
+    night_day = (today - timedelta(days=1)).isoformat() if h < 7 else t
+    week = [(today + timedelta(days=i)).isoformat() for i in range(7)]
+    out = []
+    for p in con.execute("SELECT * FROM providers ORDER BY name"):
+        sl = con.execute("SELECT MIN(start) a, MAX(start) b, COUNT(*) n FROM slots WHERE provider_id=? AND date(start)=?", (p["id"], t)).fetchone()
+        day = {r["status"]: r["c"] for r in con.execute("SELECT status, COUNT(*) c FROM appointments WHERE provider_id=? AND date(start)=? "
+                                                         "AND status!='cancelled' GROUP BY status", (p["id"], t))}
+        on = bool(sl["n"]) and datetime.fromisoformat(sl["a"]) - timedelta(minutes=30) <= t_now <= datetime.fromisoformat(sl["b"]) + timedelta(minutes=45)
+        out.append({"kind": "doctor", "id": p["id"], "name": p["name"], "dept": p["clinic"], "role": "Doctor", "room": p["room"],
+                    "status": "on" if on else ("later" if sl["n"] and t_now < datetime.fromisoformat(sl["a"]) else "off"),
+                    "m": [(con.execute("SELECT COUNT(DISTINCT patient_id) FROM appointments WHERE provider_id=? AND status IN ('completed','billed')", (p["id"],)).fetchone()[0], "Patients"),
+                          (sum(day.values()), "Today"), (day.get("checked in", 0), "Waiting")],
+                    "link": url_for("schedule", doc=p["id"])})
+    wards = {w["id"]: w for w in con.execute("SELECT * FROM wards")}
+    for s in con.execute("SELECT * FROM staff ORDER BY name"):
+        leave = con.execute("SELECT 1 FROM leave WHERE staff_id=? AND day=?", (s["id"], t)).fetchone()
+        now_shift = con.execute("SELECT kind, ward_id FROM shifts WHERE staff_id=? AND ((day=? AND kind IN (%s)) OR (day=? AND kind='night'))"
+                                % ",".join("?" * len(active)), (s["id"], t, *active, night_day)).fetchone()
+        today_shift = con.execute("SELECT kind FROM shifts WHERE staff_id=? AND day=?", (s["id"], t)).fetchone()
+        n_week = con.execute(f"SELECT COUNT(*) FROM shifts WHERE staff_id=? AND day IN ({','.join('?' * 7)})", (s["id"], *week)).fetchone()[0]
+        w = wards.get(now_shift["ward_id"] if now_shift else s["ward_id"]) or wards.get(s["ward_id"])
+        out.append({"kind": "nurse", "id": s["id"], "name": s["name"], "dept": w["name"] if w else "Nursing", "role": s["role"],
+                    "status": "leave" if leave else ("on" if now_shift else "off"),
+                    "m": [(n_week, "Shifts, 7 d"), ((today_shift["kind"].capitalize() if today_shift else "None"), "Today"), ((w["code"] if w else "–"), "Ward")],
+                    "link": url_for("staffing") + "#roster"})
+    return out
 
 
 @app.post("/shifts/set")

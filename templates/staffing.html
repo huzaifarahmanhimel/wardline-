@@ -1,10 +1,58 @@
 {% extends "base.html" %}
-{% block title %}Staffing{% endblock %}
+{% block title %}Doctors and staff{% endblock %}
 {% block top_actions %}{{ ui.run('staffing', 'Rebuild roster') }}{{ super() }}{% endblock %}
 {% block content %}
+{% set docs = people|selectattr('kind', 'equalto', 'doctor')|list %}
+{% set depts = people|map(attribute='dept')|unique|sort %}
 <div class="page-head">
   <div>
-    <h1>Nursing roster, next 7 days</h1>
+    <h1>Doctors and staff</h1>
+    <p class="sub">Everyone who works here, who is on duty right now, and the nursing roster for the week.</p>
+  </div>
+</div>
+
+<div class="sf-tabs" role="tablist">
+  <button role="tab" class="on" data-tab="people" aria-selected="true">People <span class="mono">{{ people|length }}</span></button>
+  <button role="tab" data-tab="roster" aria-selected="false">Nursing roster{% if totals.gaps %} <span class="mono warn-t">{{ totals.gaps }} short</span>{% endif %}</button>
+</div>
+
+<div class="sf-pane" id="pane-people">
+  <div class="sf-stats">
+    {% for n, lbl, ic, cls in [(people|length, 'Total staff', 'users', ''), (people|selectattr('status', 'equalto', 'on')|list|length, 'On duty now', 'shield', 'on'), (docs|length, 'Doctors', 'stetho', ''), (people|selectattr('status', 'equalto', 'leave')|list|length, 'On leave today', 'calendar', 'leave')] %}
+    <div class="sf-stat" style="--i:{{ loop.index0 }}"><span class="sf-ic {{ cls }}">{{ ui.icon(ic) }}</span><span><b class="mono" data-count="{{ n }}">{{ n }}</b><small>{{ lbl }}</small></span></div>
+    {% endfor %}
+  </div>
+
+  <div class="card sf-bar">
+    <div class="search sf-find">{{ ui.icon('search') }}<input id="sfq" placeholder="Search by name, role or department" aria-label="Search staff" autocomplete="off"></div>
+    <select id="sfDept" aria-label="Department"><option value="">All departments</option>{% for d in depts %}<option>{{ d }}</option>{% endfor %}</select>
+    <select id="sfStat" aria-label="Status"><option value="">All status</option><option value="on">On duty</option><option value="later">Later today</option><option value="off">Off duty</option><option value="leave">On leave</option></select>
+    <div class="sf-view" role="group" aria-label="View"><button class="on" data-view="grid" aria-label="Cards">{{ ui.icon('grid') }}</button><button data-view="list" aria-label="List">{{ ui.icon('file') }}</button></div>
+    <span class="mono muted sf-count" id="sfCount">{{ people|length }} shown</span>
+  </div>
+
+  <div class="sf-grid" id="sfGrid">
+    {% for p in people %}
+    <article class="sf-card" style="--i:{{ loop.index0 if loop.index0 < 18 else 18 }}" data-q="{{ (p.name ~ ' ' ~ p.role ~ ' ' ~ p.dept)|lower }}" data-dept="{{ p.dept }}" data-stat="{{ p.status }}">
+      <div class="sf-top">
+        <span class="sf-av {{ 'doc' if p.kind == 'doctor' }}">{{ p.name.replace('Dr. ', '')|initials }}<i class="s-{{ p.status }}"></i></span>
+        <span class="sf-who"><b>{{ p.name }}</b><small>{{ p.dept }} · {{ p.role }}{% if p.room %} · {{ p.room }}{% endif %}</small></span>
+      </div>
+      <div class="sf-m">{% for v, l in p.m %}<span><b class="mono">{{ v }}</b><small>{{ l }}</small></span>{% endfor %}</div>
+      <div class="sf-foot">
+        <span class="sf-pill s-{{ p.status }}">{{ {'on': 'On duty', 'off': 'Off duty', 'later': 'Later today', 'leave': 'On leave'}[p.status] }}</span>
+        <a class="sf-act" href="{{ p.link }}" aria-label="{{ 'Today\'s schedule' if p.kind == 'doctor' else 'Roster' }} for {{ p.name }}" title="{{ 'Today\'s schedule' if p.kind == 'doctor' else 'Roster' }}">{{ ui.icon('calendar') }}</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  <div class="empty" id="sfNone" hidden>Nobody matches</div>
+</div>
+
+<div class="sf-pane" id="pane-roster" hidden>
+<div class="page-head sf-rh">
+  <div>
+    <h2 class="sf-h2">Nursing roster, next 7 days</h2>
     <p class="sub">Tap any shift to change it, or tap a short shift to see who can cover. The agent follows leave, a 5-shift weekly cap and rest after nights, and warns you if a change breaks one.</p>
   </div>
 </div>
@@ -211,6 +259,27 @@
   };
   document.querySelectorAll('.day-pick button').forEach(b => b.addEventListener('click', () => pickDay(b.dataset.day)));
   const d0 = new URLSearchParams(location.search).get('d'); if (d0) pickDay(d0);
+}
+</script>
+</div>
+<script>
+{
+  const tabs = document.querySelectorAll('.sf-tabs [data-tab]');
+  const go = k => { tabs.forEach(t => { const on = t.dataset.tab === k; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); });
+    document.getElementById('pane-people').hidden = k !== 'people'; document.getElementById('pane-roster').hidden = k !== 'roster'; };
+  tabs.forEach(t => t.addEventListener('click', () => { go(t.dataset.tab); history.replaceState(null, '', t.dataset.tab === 'roster' ? '#roster' : location.pathname); }));
+  if (['#roster', '#gaps'].includes(location.hash) || location.hash.startsWith('#n')) go('roster');
+  const q = document.getElementById('sfq'), dp = document.getElementById('sfDept'), stf = document.getElementById('sfStat'), cards = [...document.querySelectorAll('.sf-card')];
+  const apply = () => { const t = q.value.trim().toLowerCase(); let n = 0;
+    cards.forEach(c => { const ok = (!t || c.dataset.q.includes(t)) && (!dp.value || c.dataset.dept === dp.value) && (!stf.value || c.dataset.stat === stf.value); c.hidden = !ok; n += ok; });
+    document.getElementById('sfCount').textContent = n + ' shown'; document.getElementById('sfNone').hidden = n > 0; };
+  [q, dp, stf].forEach(x => x.addEventListener('input', apply));
+  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
+    document.getElementById('sfGrid').classList.toggle('list', b.dataset.view === 'list'); }));
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.querySelectorAll('.sf-stat [data-count]').forEach(el => {
+    const end = +el.dataset.count; if (!end) return; const s = performance.now();
+    (function f(x) { const p = Math.min(1, (x - s) / 700); el.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); })(s); });
 }
 </script>
 {% endblock %}
